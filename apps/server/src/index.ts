@@ -36,6 +36,7 @@ const workflow = new WorkflowService({
   manager,
   bus,
   worktreesDir: config.worktreesDir,
+  projectsDir: config.projectsDir,
   log,
 });
 

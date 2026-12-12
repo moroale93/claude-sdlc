@@ -97,12 +97,14 @@ const gitOut = (cwd: string, ...args: string[]) =>
 describe("WorkflowService", () => {
   let repoDir: string;
   let worktreesDir: string;
+  let projectsDir: string;
   let store: WorkItemStore;
   let runs: SqliteRunRepo;
   let manager: RunManager;
   let workflow: WorkflowService;
   let executor: ScriptedExecutor;
   let published: WorkItem[];
+  let deleted: string[];
 
   const setup = (scripts: Record<string, Script>, extra: Partial<WorkflowDeps> = {}) => {
     const db = openDatabase(":memory:");
@@ -110,8 +112,10 @@ describe("WorkflowService", () => {
     store = new WorkItemStore(db);
     const bus = new EventBus();
     published = [];
+    deleted = [];
     bus.subscribe((m) => {
       if (m.type === "workItem") published.push(m.item);
+      if (m.type === "workItemDeleted") deleted.push(m.id);
     });
     executor = new ScriptedExecutor(scripts);
     manager = new RunManager({
@@ -121,7 +125,15 @@ describe("WorkflowService", () => {
       loadAgents: () => agents,
       maxConcurrent: 2,
     });
-    workflow = new WorkflowService({ store, runs, manager, bus, worktreesDir, ...extra });
+    workflow = new WorkflowService({
+      store,
+      runs,
+      manager,
+      bus,
+      worktreesDir,
+      projectsDir,
+      ...extra,
+    });
   };
 
   /** Performs an action and waits until the pipeline settles. */
@@ -144,11 +156,13 @@ describe("WorkflowService", () => {
       cwd: repoDir,
     });
     worktreesDir = fs.mkdtempSync(path.join(os.tmpdir(), "foundry-wts-"));
+    projectsDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "foundry-projects-")));
   });
 
   afterEach(() => {
     fs.rmSync(repoDir, { recursive: true, force: true });
     fs.rmSync(worktreesDir, { recursive: true, force: true });
+    fs.rmSync(projectsDir, { recursive: true, force: true });
   });
 
   it("walks a work item from idea to merge, with every artifact and approval in git", async () => {
@@ -359,6 +373,88 @@ describe("WorkflowService", () => {
     await expect(workflow.pullRequest(created.id)).rejects.toThrow(/approved/);
     for (let i = 0; i < 5; i++) await act(() => workflow.gate(created.id, { decision: "accept" }));
     await expect(workflow.pullRequest(created.id)).rejects.toThrow(/gh\) is not installed/);
+  });
+
+  it("without a repository, a new one is created in the projects folder", async () => {
+    setup(happyScripts);
+    const first = await act(() => workflow.create({ idea: "A todo app", title: "Todo app" }));
+    expect(first.repoPath).toBe(path.join(projectsDir, "todo-app"));
+    expect(first.baseBranch).toBe("main");
+    expect(gitOut(first.repoPath, "log", "--format=%an|%s")).toBe("Agent Foundry|Todo app");
+    expect(fs.readFileSync(path.join(first.repoPath, "README.md"), "utf8")).toBe("# Todo app\n");
+    expect(executor.calls[0]!.prompt).toContain("This is a new project");
+
+    // Same name again: a second repository, never the first one reused.
+    const second = await act(() =>
+      workflow.create({ idea: "Another", title: "Todo app", repo: " " }),
+    );
+    expect(second.repoPath).toBe(path.join(projectsDir, "todo-app-2"));
+  });
+
+  it("a bare name targets that repository of the projects folder, creating it the first time", async () => {
+    setup(happyScripts);
+    const a = await act(() => workflow.create({ idea: "x", repo: "shop" }));
+    const b = await act(() => workflow.create({ idea: "y", repo: "shop" }));
+    expect(a.repoPath).toBe(path.join(projectsDir, "shop"));
+    expect(b.repoPath).toBe(a.repoPath);
+    expect(gitOut(a.repoPath, "rev-list", "--count", "HEAD")).toBe("1");
+    expect(executor.calls[1]!.prompt).not.toContain("new project");
+    // An existing repository named by path is used as before, and never prompted as new.
+    const c = await act(() => workflow.create({ idea: "z", repo: path.join(repoDir, "src") }));
+    expect(c.repoPath).toBe(repoDir);
+
+    fs.mkdirSync(path.join(projectsDir, "notes")); // not a git repository: not offered
+    execFileSync("git", ["init", "-q", path.join(projectsDir, "blog")]);
+    const list = await workflow.repos();
+    expect(list.projectsDir).toBe(projectsDir);
+    expect(list.repos.map((r) => [r.name, r.workItems])).toEqual([
+      [path.basename(repoDir), 1],
+      ["shop", 2],
+      ["blog", 0],
+    ]);
+  });
+
+  it("a path that is not a repository is refused and nothing is created", async () => {
+    setup(happyScripts);
+    await expect(
+      workflow.create({ idea: "x", repo: path.join(projectsDir, "missing", "deep") }),
+    ).rejects.toThrow(/does not exist|not a git repository/);
+    expect(fs.readdirSync(projectsDir)).toEqual([]);
+  });
+
+  it("delete removes the worktree, the branch and the records, and keeps follow-ups", async () => {
+    setup({ ...happyScripts, intake: () => ({ document: "# Intent" }) });
+    const parent = await act(() => workflow.create({ idea: "x", repo: repoDir }));
+    for (let i = 0; i < 5; i++) await act(() => workflow.gate(parent.id, { decision: "accept" }));
+    const child = await act(() => workflow.incident(parent.id, { description: "boom" }));
+    const { worktreePath, branch } = item(parent.id);
+
+    await workflow.delete(parent.id);
+    expect(() => workflow.detail(parent.id)).toThrow(/not found/);
+    expect(runs.listRunsForWorkItem(parent.id)).toEqual([]);
+    expect(fs.existsSync(worktreePath)).toBe(false);
+    expect(gitOut(repoDir, "branch", "--list", branch)).toBe("");
+    expect(item(child.id).parentId).toBeNull();
+    expect(deleted).toEqual([parent.id]);
+    expect(fs.existsSync(repoDir)).toBe(true);
+    await expect(workflow.delete(parent.id)).rejects.toThrow(/not found/);
+  });
+
+  it("delete stops the agent still working on the item", async () => {
+    setup({
+      ...happyScripts,
+      intake: (p) =>
+        new Promise<Reply>((resolve) =>
+          p.signal.addEventListener("abort", () => resolve(new Error("aborted"))),
+        ),
+    });
+    const created = await workflow.create({ idea: "x", repo: repoDir });
+    const [run] = runs.listRunsForWorkItem(created.id);
+    expect(manager.isActive(run!.id)).toBe(true);
+    await workflow.delete(created.id);
+    await workflow.idle();
+    expect(manager.isActive(run!.id)).toBe(false);
+    expect(workflow.list()).toEqual([]);
   });
 
   it("recoverInterrupted fails items left mid-stage", async () => {

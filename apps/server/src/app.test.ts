@@ -73,6 +73,7 @@ describe("API HTTP", () => {
       manager,
       bus,
       worktreesDir: fs.mkdtempSync(`${cwd}/foundry-wt-`),
+      projectsDir: fs.mkdtempSync(`${cwd}/foundry-projects-`),
     });
     app = await buildApp({ repo, manager, bus, loadAgents, workflow, store });
     await app.listen({ host: "127.0.0.1", port: 0 });
@@ -142,11 +143,15 @@ describe("API HTTP", () => {
 
   it("work item routes: validation, 404 and repo checks", async () => {
     expect((await call("GET", "/api/work-items")).json).toEqual([]);
-    expect((await call("POST", "/api/work-items", { idea: "x" })).status).toBe(400);
+    expect((await call("POST", "/api/work-items", { repo: "x" })).status).toBe(400);
     const notRepo = await call("POST", "/api/work-items", { idea: "x", repo: "/does/not/exist" });
     expect(notRepo.status).toBe(400);
     expect(notRepo.json.error).toContain("does not exist");
     expect((await call("GET", "/api/work-items/nope")).status).toBe(404);
+    expect((await call("DELETE", "/api/work-items/nope")).status).toBe(404);
+    const repos = await call("GET", "/api/repos");
+    expect(repos.status).toBe(200);
+    expect(repos.json.repos).toEqual([]);
     expect((await call("POST", "/api/work-items/nope/gate", { decision: "accept" })).status).toBe(
       404,
     );

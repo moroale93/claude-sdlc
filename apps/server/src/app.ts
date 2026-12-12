@@ -102,12 +102,19 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   app.get("/api/work-items", async () => deps.workflow.list());
 
+  app.get("/api/repos", async () => deps.workflow.repos());
+
   app.post("/api/work-items", async (req, reply) => {
     const body = CreateWorkItemRequest.parse(req.body);
     return reply.status(201).send(await deps.workflow.create(body));
   });
 
   app.get<IdParams>("/api/work-items/:id", async (req) => deps.workflow.detail(req.params.id));
+
+  app.delete<IdParams>("/api/work-items/:id", async (req, reply) => {
+    await deps.workflow.delete(req.params.id);
+    return reply.status(204).send();
+  });
 
   app.get<IdParams>("/api/work-items/:id/diff", async (req) => deps.workflow.diff(req.params.id));
 

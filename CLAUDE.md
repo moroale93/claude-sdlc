@@ -64,8 +64,9 @@ npm workspaces:
   questions, concerns, verdict}`. Foundry writes and commits the file. A run without valid
   structured output fails the stage; plain text is never committed as a document.
 - `service.ts` (`WorkflowService`) is the state machine:
-  - `create` makes a git worktree in `.foundry/worktrees/<repo>-<slug>` on branch
-    `foundry/<slug>`;
+  - `create` resolves the target repository (`repos.ts`: a path, a bare name in
+    `FOUNDRY_PROJECTS_DIR`, or none, which creates a new repository there), then makes a git
+    worktree in `.foundry/worktrees/<repo>-<slug>` on branch `foundry/<slug>`;
   - `onRunFinished` advances stages;
   - `gate` records decisions;
   - build moves on to test automatically;
@@ -73,7 +74,9 @@ npm workspaces:
     `MAX_AUTO_REWORK` times;
   - `merge` does a `--no-ff` merge in the main checkout, only when it is on the base branch and
     clean;
-  - `incident` creates a child work item.
+  - `incident` creates a child work item;
+  - `delete` stops the item's runs, removes its worktree and branch, and its rows (never the
+    repository).
 - `verify.ts` reads the verification command from `foundry.json` (or the `package.json` test
   script) **at the base commit**, so the implementer can't change its own checks.
 - `metrics.ts` computes stage, gate and cost metrics from the store and the runs.
@@ -92,7 +95,8 @@ Migrations are append-only: never edit one that may already have run (the dev se
 them on restart). Add a new one instead.
 
 **API** (`app.ts`): REST under `/api` (runs, work items, gates, merge, pull-request, incident,
-metrics) plus a WebSocket at `/api/ws` that pushes run events and work-item updates.
+delete, repos, metrics) plus a WebSocket at `/api/ws` that pushes run events and work-item
+updates and deletions.
 `useFoundry.ts` in the web app consumes it.
 
 ## Agents

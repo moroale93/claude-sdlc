@@ -1,4 +1,5 @@
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import type { RepoList } from "@foundry/shared";
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 import { api } from "./api";
 import { errorText } from "./format";
 
@@ -6,16 +7,54 @@ interface Props {
   onCreated: (id: string) => void;
 }
 
-const REPO_KEY = "foundry.lastRepo";
+/** Same rule as the server: the folder name of a new repository. */
+function repoNameFrom(text: string): string {
+  const name = text
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40)
+    .replace(/-+$/g, "");
+  return name || "app";
+}
+
+const BARE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+
+/** What the server will do with the repository field, in words. */
+function repoHint(repo: string, list: RepoList | null, nameSource: string): string {
+  const dir = list?.projectsDir ?? "the projects folder";
+  const value = repo.trim();
+  if (!value) {
+    return `A new repository will be created: ${dir}/${repoNameFrom(nameSource)}.`;
+  }
+  if (BARE_NAME.test(value)) {
+    const existing = list?.repos.find((r) => r.path === `${dir}/${value}`);
+    return existing
+      ? `Existing repository: ${existing.path}.`
+      : `A new repository will be created: ${dir}/${value}.`;
+  }
+  return "Existing repository: any folder inside it works.";
+}
 
 export function WorkItemForm({ onCreated }: Props) {
   const [idea, setIdea] = useState("");
-  const [repo, setRepo] = useState(() => localStorage.getItem(REPO_KEY) ?? "");
+  const [repo, setRepo] = useState("");
   const [title, setTitle] = useState("");
+  const [repos, setRepos] = useState<RepoList | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const canSubmit = Boolean(idea.trim() && repo.trim()) && !submitting;
+  useEffect(() => {
+    api
+      .repos()
+      .then(setRepos)
+      .catch(() => setRepos(null));
+  }, []);
+
+  const canSubmit = Boolean(idea.trim()) && !submitting;
+  const nameSource = title.trim() || idea.trim().split("\n")[0] || "";
 
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -25,10 +64,9 @@ export function WorkItemForm({ onCreated }: Props) {
     try {
       const item = await api.createWorkItem({
         idea: idea.trim(),
-        repo: repo.trim(),
+        repo: repo.trim() || undefined,
         title: title.trim() || undefined,
       });
-      localStorage.setItem(REPO_KEY, repo.trim());
       onCreated(item.id);
     } catch (err) {
       setError(errorText(err));
@@ -78,20 +116,57 @@ export function WorkItemForm({ onCreated }: Props) {
           />
         </label>
 
-        <label className="block">
-          <span className="mb-2 block text-sm font-medium">Repository</span>
-          <input
-            value={repo}
-            onChange={(e) => setRepo(e.target.value)}
-            placeholder="/Users/you/projects/my-repo"
-            spellCheck={false}
-            className="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 font-mono text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900"
-          />
-          <span className="mt-1 block text-xs text-zinc-400">
-            Any folder inside a git repository. Foundry branches from its current HEAD into a
-            separate worktree: your checkout is not touched until you merge.
+        <div>
+          <label className="block">
+            <span className="mb-2 block text-sm font-medium">
+              Repository{" "}
+              <span className="font-normal text-zinc-400">
+                (optional — leave empty to start a new project)
+              </span>
+            </span>
+            <input
+              value={repo}
+              onChange={(e) => setRepo(e.target.value)}
+              list="foundry-repos"
+              placeholder="Path to an existing repository, or a name"
+              spellCheck={false}
+              className="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 font-mono text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900"
+            />
+          </label>
+          <datalist id="foundry-repos">
+            {repos?.repos.map((r) => (
+              <option key={r.path} value={r.path}>
+                {r.name}
+              </option>
+            ))}
+          </datalist>
+          {repos && repos.repos.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <button type="button" onClick={() => setRepo("")} className={chip(!repo.trim())}>
+                + New project
+              </button>
+              {repos.repos.slice(0, 8).map((r) => (
+                <button
+                  key={r.path}
+                  type="button"
+                  title={r.path}
+                  onClick={() => setRepo(r.path)}
+                  className={chip(repo.trim() === r.path)}
+                >
+                  {r.name}
+                  {r.workItems > 0 && <span className="ml-1 text-zinc-400">{r.workItems}</span>}
+                </button>
+              ))}
+            </div>
+          )}
+          <span className="mt-2 block text-xs text-zinc-500">
+            {repoHint(repo, repos, nameSource)}
           </span>
-        </label>
+          <span className="mt-1 block text-xs text-zinc-400">
+            Foundry branches from the repository&apos;s current HEAD into a separate worktree: your
+            checkout is not touched until you merge.
+          </span>
+        </div>
 
         <label className="block">
           <span className="mb-2 block text-sm font-medium">
@@ -124,3 +199,10 @@ export function WorkItemForm({ onCreated }: Props) {
     </div>
   );
 }
+
+const chip = (selected: boolean) =>
+  `rounded-full border px-2.5 py-1 text-xs transition ${
+    selected
+      ? "border-zinc-900 bg-zinc-900 text-white"
+      : "border-zinc-300 bg-white text-zinc-700 hover:border-zinc-500"
+  }`;

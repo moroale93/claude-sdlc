@@ -70,6 +70,21 @@ export async function addWorktree(repo: string, worktreePath: string, branch: st
 }
 
 /** Removes a worktree and its branch (used to roll back a work item that failed to start). */
+/**
+ * Creates a git repository in `dir` (which must not exist yet) on branch `main`, with one
+ * commit by Foundry holding `files`: a work item needs a commit to branch from.
+ */
+export async function initRepo(
+  dir: string,
+  files: { path: string; content: string }[],
+  message: string,
+): Promise<string> {
+  await fs.mkdir(path.dirname(dir), { recursive: true });
+  await fs.mkdir(dir); // fails if it exists: never take over someone else's folder
+  await git(dir, ["init", "-q", "-b", "main"]);
+  return commitFiles(dir, files, { message, author: FOUNDRY_IDENTITY });
+}
+
 export async function removeWorktree(repo: string, worktreePath: string, branch: string) {
   await git(repo, ["worktree", "remove", "--force", worktreePath]).catch(() => undefined);
   await git(repo, ["branch", "-D", branch]).catch(() => undefined);

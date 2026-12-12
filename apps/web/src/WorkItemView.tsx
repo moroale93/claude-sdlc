@@ -36,6 +36,7 @@ interface Props {
   epoch: number;
   loadRun: (id: string) => Promise<void>;
   onSelectItem: (id: string) => void;
+  onDeleted: () => void;
 }
 
 type Tab = "document" | "changes" | "activity" | "audit";
@@ -469,7 +470,61 @@ function ActivityPanel({
   );
 }
 
-export function WorkItemView({ item, runs, events, agents, epoch, loadRun, onSelectItem }: Props) {
+/** Asks for confirmation, then deletes the item: worktree, branch and records. */
+function DeleteButton({ item, onDeleted }: { item: WorkItem; onDeleted: () => void }) {
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const remove = async () => {
+    const lost =
+      item.status === "merged"
+        ? "Its merged commits stay in the repository."
+        : item.prUrl
+          ? "Commits not merged stay only on the pushed pull request branch."
+          : "Commits not merged are lost.";
+    const ok = window.confirm(
+      `Delete "${item.title}"?\n\n` +
+        `This stops its agent if one is running, removes the worktree and the branch ` +
+        `${item.branch}, and deletes its runs, documents and approvals from Foundry. ${lost}\n\n` +
+        `The repository itself is kept.`,
+    );
+    if (!ok) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await api.deleteWorkItem(item.id);
+      onDeleted();
+    } catch (err) {
+      setError(errorText(err));
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <div className="shrink-0 text-right">
+      <button
+        type="button"
+        onClick={() => void remove()}
+        disabled={deleting}
+        className="rounded-md border border-zinc-300 px-3 py-1.5 text-xs font-medium text-zinc-600 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40"
+      >
+        {deleting ? "Deleting…" : "Delete"}
+      </button>
+      {error && <p className="mt-1 max-w-64 text-xs text-rose-700">{error}</p>}
+    </div>
+  );
+}
+
+export function WorkItemView({
+  item,
+  runs,
+  events,
+  agents,
+  epoch,
+  loadRun,
+  onSelectItem,
+  onDeleted,
+}: Props) {
   const [detail, setDetail] = useState<WorkItemDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("document");
@@ -546,6 +601,7 @@ export function WorkItemView({ item, runs, events, agents, epoch, loadRun, onSel
               ))}
             </div>
           </div>
+          <DeleteButton item={item} onDeleted={onDeleted} />
         </div>
         <details className="text-sm">
           <summary className="cursor-pointer text-zinc-600 select-none">

@@ -162,6 +162,8 @@ export interface PromptContext {
   item: WorkItem;
   /** The originator chose the title: the intake agent must keep it. */
   titleGiven: boolean;
+  /** Foundry created the repository for this item: it holds nothing but a README yet. */
+  newRepo?: boolean;
   /** Test stage: what the verification command reported. */
   verification?: { command: string; exitCode: number | null; passed: boolean; output: string };
   /** Maintain: documents of the work item this one follows up. */
@@ -181,6 +183,10 @@ export function stagePrompt(stage: AgentStage, ctx: PromptContext): string {
         "The originator's request, in their own words:",
         quote(item.idea),
         ctx.titleGiven ? `\nThe originator chose this title, keep it: "${item.title}".` : "",
+        ctx.newRepo
+          ? "\nThis is a new project: Foundry just created its repository, which holds only a " +
+            "README. There is no existing code, stack or convention to follow yet."
+          : "",
         ctx.parentDocs
           ? [
               "",

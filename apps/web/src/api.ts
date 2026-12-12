@@ -5,6 +5,7 @@ import type {
   GateRequest,
   IncidentRequest,
   Metrics,
+  RepoList,
   Run,
   StoredEvent,
   WorkItem,
@@ -28,6 +29,11 @@ const post = (url: string, body?: unknown) =>
   });
 
 const get = <T>(url: string) => fetch(url).then(parse<T>);
+
+/** For responses without a body (204). */
+async function ok(res: Response): Promise<void> {
+  if (!res.ok) await parse<never>(res);
+}
 const item = (id: string) => `/api/work-items/${encodeURIComponent(id)}`;
 
 export const api = {
@@ -41,6 +47,8 @@ export const api = {
 
   workItems: () => get<WorkItem[]>("/api/work-items"),
   workItem: (id: string) => get<WorkItemDetail>(item(id)),
+  deleteWorkItem: (id: string) => fetch(item(id), { method: "DELETE" }).then(ok),
+  repos: () => get<RepoList>("/api/repos"),
   diff: (id: string) => get<WorkItemDiff>(`${item(id)}/diff`),
   createWorkItem: (req: CreateWorkItemRequest) =>
     post("/api/work-items", req).then(parse<WorkItem>),

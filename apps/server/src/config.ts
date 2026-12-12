@@ -24,4 +24,9 @@ export const config = {
   maxConcurrent: intFromEnv("FOUNDRY_MAX_CONCURRENT", 3),
   /** One git worktree per work item, outside the target repositories. */
   worktreesDir: process.env.FOUNDRY_WORKTREES_DIR ?? path.join(ROOT, ".foundry", "worktrees"),
+  /**
+   * New repositories (work items started without one) are created here, and a bare repository
+   * name is looked up here. Default: the folder that holds Foundry's own checkout.
+   */
+  projectsDir: path.resolve(process.env.FOUNDRY_PROJECTS_DIR ?? path.dirname(ROOT)),
 };

@@ -128,13 +128,35 @@ export type WorkItem = z.infer<typeof WorkItem>;
 
 export const CreateWorkItemRequest = z.object({
   idea: z.string().min(1).max(20_000),
-  /** Any folder inside the target git repository. */
-  repo: z.string().min(1),
+  /**
+   * Target repository: a path to any folder inside an existing git repository, or a bare name
+   * of a repository in the projects folder (created if it doesn't exist). Empty or missing: a
+   * new repository is created in the projects folder, named after the work item.
+   */
+  repo: z.string().trim().max(1_000).optional(),
   title: z.string().min(1).max(120).optional(),
   /** Follow-up of an earlier work item (e.g. an incident on shipped work). */
   parentId: z.string().optional(),
 });
 export type CreateWorkItemRequest = z.infer<typeof CreateWorkItemRequest>;
+
+/** A repository the user can pick for a new work item. */
+export const RepoInfo = z.object({
+  name: z.string(),
+  path: z.string(),
+  /** Work items that targeted it (0 for repositories only found in the projects folder). */
+  workItems: z.number().int(),
+  lastUsedAt: z.string().nullable(),
+});
+export type RepoInfo = z.infer<typeof RepoInfo>;
+
+export const RepoList = z.object({
+  /** Where new repositories are created and bare names are looked up. */
+  projectsDir: z.string(),
+  /** Recently used first, then the rest of the projects folder by name. */
+  repos: z.array(RepoInfo),
+});
+export type RepoList = z.infer<typeof RepoList>;
 
 /** A committed version of a stage document (intent.md, spec.md, plan.md, build.md, ...). */
 export const Artifact = z.object({
@@ -350,5 +372,6 @@ export const WsMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("run"), run: Run }),
   z.object({ type: z.literal("event"), event: StoredEvent }),
   z.object({ type: z.literal("workItem"), item: WorkItem }),
+  z.object({ type: z.literal("workItemDeleted"), id: z.string() }),
 ]);
 export type WsMessage = z.infer<typeof WsMessage>;

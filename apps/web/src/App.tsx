@@ -165,6 +165,7 @@ export function App() {
                 epoch={epoch}
                 loadRun={loadRun}
                 onSelectItem={selectItem}
+                onDeleted={() => setView({ kind: "new-item" })}
               />
             ) : (
               <p className="p-8 text-sm text-zinc-500">Loading…</p>

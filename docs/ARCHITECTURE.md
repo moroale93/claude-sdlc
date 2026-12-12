@@ -155,11 +155,28 @@ stateDiagram-v2
 `needs_input`, `awaiting_approval`, `done`, `merged`, `rejected` or `failed`. `stage` says where
 the item is in the pipeline.
 
+**`delete`** removes an item in any state. It first stops the item's active runs and waits up to
+10 s for them to end. It refuses while the verification command runs, because that can't be
+interrupted. Then it removes the worktree and branch, deletes the item's runs (with their
+events), documents, gates and verifications, unlinks its follow-ups, and publishes
+`workItemDeleted`. The repository is never deleted.
+
 ### How a stage runs (`service.ts`)
 
-1. **`create`** derives a slug, records the base branch and commit, and adds a git worktree at
-   `.foundry/worktrees/<repo>-<slug>` on branch `foundry/<slug>`. If the store insert fails, it
-   removes the worktree again. Then it starts the `intent` stage.
+1. **`create`** resolves the target repository with `resolveRepoTarget` (`repos.ts`):
+   - a path (absolute, `~/…`, or relative to the projects folder) → the root of that existing
+     repository;
+   - a bare name → that folder of `FOUNDRY_PROJECTS_DIR` if it exists, otherwise a new repository
+     there;
+   - nothing → a new repository in the projects folder, named after the title (`-2`, `-3`… if
+     taken).
+
+   A new repository is created by `git.initRepo` on `main`, with a README committed by Foundry,
+   and the intake prompt says the project is new. Then `create` derives a slug, records the base
+   branch and commit, and adds a git worktree at `.foundry/worktrees/<repo>-<slug>` on branch
+   `foundry/<slug>`. If a later step fails, it removes the worktree, and the repository if it
+   created it. Then it starts the `intent` stage.
+
 2. **`startStage`** builds the prompt (`stagePrompt`), the previously accepted documents and, for
    incidents, the parent's intent and spec. It starts a run with `STAGE_OUTPUT_SCHEMA`.
 3. **`onRunFinished`** reads the result with `parseStageOutput`:
@@ -211,6 +228,7 @@ detached process group with a timeout and keeps the tail of the output.
 | Build         | `Agent Foundry (implementer)` | code changes + `build.md`                                                                 |
 | Gate decision | the human (from `git config`) | empty; `Approved-by` / `Requested-by` / `Rejected-by`, `Approver-Role`                    |
 | Merge         | the human                     | `--no-ff` merge into the base branch                                                      |
+| New repo      | `Agent Foundry`               | `README.md`, the first commit of a repository Foundry created (`initRepo`)                |
 
 - Every Foundry commit sets committer `Agent Foundry` and `-c commit.gpgsign=false`.
 - `commitFiles` refuses paths outside the worktree.
@@ -240,19 +258,25 @@ verification pass rate and cycle time from them.
 - **REST**, under `/api`:
   - `health` and `agents`;
   - `runs`: list, create, get, `stop`, `reply`;
-  - `work-items`: list, create, get, `diff`, `gate`, `reply`, `retry`, `merge`, `pull-request`,
-    `incident`;
+  - `work-items`: list, create, get, delete, `diff`, `gate`, `reply`, `retry`, `merge`,
+    `pull-request`, `incident`;
+  - `repos`: repositories to offer for a new work item (used ones, most recent first, then the
+    git repositories in the projects folder);
   - `metrics`.
 - **Errors**: zod errors → 400, `NotFoundError` → 404, `ConflictError` → 409.
 - **WebSocket `/api/ws`**: the in-process `EventBus` pushes `WsMessage`s (`run`, `event`,
-  `workItem`) to every connected client.
+  `workItem`, `workItemDeleted`) to every connected client.
 - **Web side**: `useFoundry.ts` keeps live state from these messages and fetches item details on
   demand through `api.ts`.
 
 ## Web UI (`apps/web/src/`)
 
 - **`App.tsx`** switches between views: new work item, work item, new run, run, metrics.
+- **`WorkItemForm.tsx`** takes the request, an optional title and an optional repository. Chips
+  and a datalist come from `GET /api/repos`, and a hint repeats the server's rule (new project,
+  existing repository, or a new repository with that name).
 - **`WorkItemView.tsx`** has three parts:
+  - the header, with a Delete button that asks for confirmation first;
   - the stepper;
   - the action panel for the current status (questions, gate, retry, merge or PR, incident);
   - the tabs: Document (all versions), Changes (diff), Activity (live runs), Audit trail (commits
@@ -274,6 +298,9 @@ verification pass rate and cycle time from them.
   - per-agent `maxTurns` and `maxBudgetUsd`.
 - Agents work in a separate worktree. The main checkout changes only through an explicit human
   merge.
+- Outside worktrees, Foundry writes only one thing: new repositories, created in
+  `FOUNDRY_PROJECTS_DIR` and never in a folder that already exists. Delete removes worktrees and
+  branches, never a repository.
 - The guard is a safety net, not a sandbox. Run Foundry on repositories you trust, or in a
   container or VM.
 

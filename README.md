@@ -70,11 +70,20 @@ Other commands: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build`
 
 Settings (environment): `FOUNDRY_PORT`, `FOUNDRY_DB` (default `.foundry/foundry.db`),
 `FOUNDRY_AGENTS_DIR` (default `.claude/agents`), `FOUNDRY_WORKTREES_DIR`
-(default `.foundry/worktrees`) and `FOUNDRY_MAX_CONCURRENT` (agent runs at once, default 3).
+(default `.foundry/worktrees`), `FOUNDRY_PROJECTS_DIR` (where new repositories are created and
+bare repository names are looked up; default: the folder that holds this checkout) and
+`FOUNDRY_MAX_CONCURRENT` (agent runs at once, default 3).
 
 ## Using it
 
-1. **+ Work item**: describe the change and point to any folder inside a git repository.
+1. **+ Work item**: describe the change and choose where the code goes:
+   - **Leave the repository empty** to start a new project. Foundry creates a git repository
+     in the projects folder, named after the title, with a README as its first commit.
+   - **Pick an existing repository**: a recent one or one of the projects folder (the chips under
+     the field), the path of any folder inside a git repository, or just a repository's name in
+     the projects folder. A name that doesn't exist there yet creates that repository.
+   - A new repository has no `foundry.json` or `package.json` test script at its first commit,
+     so its first work item runs no automatic verification. Commit one to enable it next time.
 2. Answer the intake agent's questions if it asks, then read each document and *Accept*,
    *Request changes* (with a comment) or *Reject* at its gate. *Waiting on you* in the header
    counts the items that need you.
@@ -86,6 +95,10 @@ Settings (environment): `FOUNDRY_PORT`, `FOUNDRY_DB` (default `.foundry/foundry.
    starts from the merged code and gives the intake agent the parent's intent and spec.
 6. **Metrics** shows cost and agent time per stage, gate wait times, first-pass acceptance,
    verification pass rate and cycle time.
+
+**Delete** (work item header) stops the item's agent if one is running, removes its worktree and
+branch, and deletes its runs, documents and approvals. Merged commits and the repository itself
+stay; commits that were never merged or pushed are lost. Follow-ups of the item are kept.
 
 **Ad-hoc runs** (sidebar) still start any agent on a folder outside the pipeline. You can
 continue the session with follow-up messages.

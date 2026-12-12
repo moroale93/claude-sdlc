@@ -70,6 +70,8 @@ export function useFoundry() {
         if (message.type === "run") setRuns((prev) => upsertRun(prev, message.run));
         else if (message.type === "workItem")
           setWorkItems((prev) => upsertItem(prev, message.item));
+        else if (message.type === "workItemDeleted")
+          setWorkItems((prev) => prev.filter((i) => i.id !== message.id));
         else addEvents(message.event.runId, [message.event]);
       };
       socket.onclose = () => {

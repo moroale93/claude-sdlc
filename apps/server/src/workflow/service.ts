@@ -7,6 +7,7 @@ import type {
   GateDecision,
   GateRequest,
   IncidentRequest,
+  RepoList,
   Run,
   WorkItem,
   WorkItemDetail,
@@ -40,6 +41,7 @@ import {
   type PromptContext,
   type StageDef,
 } from "./stages.js";
+import { listRepos, resolveRepoTarget } from "./repos.js";
 import type { WorkItemPatch, WorkItemStore } from "./store.js";
 import { loadVerifyConfig, runCommand } from "./verify.js";
 
@@ -52,6 +54,8 @@ export interface WorkflowDeps {
   bus: EventBus;
   /** Where work-item worktrees are created. */
   worktreesDir: string;
+  /** Where new repositories are created, and where bare repository names are looked up. */
+  projectsDir: string;
   now?: () => string;
   /** Injectable for tests. */
   runCommand?: typeof runCommand;
@@ -76,6 +80,8 @@ export class WorkflowService {
   private readonly busy = new Set<string>();
   /** Background work outside the run manager (verification commands, post-run handling). */
   private readonly tasks = new Set<Promise<void>>();
+  /** Items whose verification command is running: it can't be stopped, so delete waits. */
+  private readonly testing = new Set<string>();
   private readonly now: () => string;
   private readonly runCommand: typeof runCommand;
   private readonly loadVerifyConfig: typeof loadVerifyConfig;
@@ -105,6 +111,11 @@ export class WorkflowService {
     };
   }
 
+  /** Repositories to offer for a new work item. */
+  async repos(): Promise<RepoList> {
+    return listRepos(this.deps.projectsDir, this.deps.store.repoUsage());
+  }
+
   async diff(id: string): Promise<WorkItemDiff> {
     const item = this.require(id);
     return git.diff(item.worktreePath, item.baseSha);
@@ -123,13 +134,31 @@ export class WorkflowService {
 
   async create(req: CreateWorkItemRequest): Promise<WorkItem> {
     const parent = req.parentId ? this.require(req.parentId) : undefined;
+    const title = req.title ?? deriveTitle(req.idea);
+    const target = await resolveRepoTarget(req.repo, this.deps.projectsDir, title);
     let repo: string;
-    try {
-      repo = await git.repoRoot(req.repo);
-    } catch (err) {
-      throw new BadRequestError(errorMessage(err));
+    if (target.kind === "new") {
+      try {
+        await git.initRepo(target.dir, [{ path: "README.md", content: `# ${title}\n` }], title);
+      } catch (err) {
+        throw new BadRequestError(
+          `Could not create a repository at ${target.dir}: ${errorMessage(err)}`,
+        );
+      }
+      repo = target.dir;
+    } else {
+      try {
+        repo = await git.repoRoot(target.dir);
+      } catch (err) {
+        throw new BadRequestError(errorMessage(err));
+      }
     }
-    const base = await git.head(repo).catch(() => {
+    // A repository created for this item goes away again if the item can't be started.
+    const discardNewRepo = async () => {
+      if (target.kind === "new") await fs.rm(target.dir, { recursive: true, force: true });
+    };
+    const base = await git.head(repo).catch(async () => {
+      await discardNewRepo();
       throw new BadRequestError(`The repository has no commits yet: ${repo}`);
     });
 
@@ -142,6 +171,7 @@ export class WorkflowService {
     try {
       await git.addWorktree(repo, worktreePath, branch);
     } catch (err) {
+      await discardNewRepo();
       throw new BadRequestError(errorMessage(err));
     }
 
@@ -151,7 +181,7 @@ export class WorkflowService {
       item = this.deps.store.insert({
         id: randomUUID(),
         slug,
-        title: req.title ?? deriveTitle(req.idea),
+        title,
         idea: req.idea,
         repoPath: repo,
         worktreePath,
@@ -173,10 +203,41 @@ export class WorkflowService {
     } catch (err) {
       // Do not leave an orphan branch behind when the item cannot be recorded.
       await git.removeWorktree(repo, worktreePath, branch);
+      await discardNewRepo();
       throw err;
     }
-    this.startStage(item, "intent", { titleGiven: Boolean(req.title) });
+    this.startStage(item, "intent", {
+      titleGiven: Boolean(req.title),
+      newRepo: target.kind === "new",
+    });
     return this.publish(item.id);
+  }
+
+  /**
+   * Deletes a work item: stops its agent if one is running, removes its worktree and branch,
+   * and its records (runs, documents, gates). Merged commits stay in the repository; the
+   * repository itself is never deleted, even one Foundry created for the item.
+   */
+  async delete(id: string): Promise<void> {
+    return this.exclusive(id, async () => {
+      const item = this.require(id);
+      if (this.testing.has(id)) {
+        throw new ConflictError("The verification command is running: delete when it finishes");
+      }
+      const active = this.deps.runs
+        .listRunsForWorkItem(id)
+        .filter((r) => this.deps.manager.isActive(r.id));
+      for (const run of active) this.deps.manager.stop(run.id);
+      for (let waited = 0; active.some((r) => this.deps.manager.isActive(r.id)); waited += 50) {
+        if (waited >= STOP_TIMEOUT_MS) {
+          throw new ConflictError("The agent did not stop in time: try again in a moment");
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      await git.removeWorktree(item.repoPath, item.worktreePath, item.branch);
+      this.deps.store.delete(id);
+      this.deps.bus.publish({ type: "workItemDeleted", id });
+    });
   }
 
   /** Maintain: an incident on shipped work becomes a new work item, linked to this one. */
@@ -422,6 +483,15 @@ export class WorkflowService {
 
   /** Test stage: the repository's verification command, then the verifier agent. */
   private async runTest(id: string): Promise<void> {
+    this.testing.add(id);
+    try {
+      await this.verifyAndReview(id);
+    } finally {
+      this.testing.delete(id);
+    }
+  }
+
+  private async verifyAndReview(id: string): Promise<void> {
     const item = this.require(id);
     try {
       const cfg = await this.loadVerifyConfig(item.repoPath, item.baseSha);
@@ -663,6 +733,9 @@ export class WorkflowService {
     }
   }
 }
+
+/** How long delete waits for a stopped agent to finish. */
+const STOP_TIMEOUT_MS = 10_000;
 
 const errorMessage = (err: unknown) =>
   err instanceof GitError || err instanceof Error ? err.message : String(err);

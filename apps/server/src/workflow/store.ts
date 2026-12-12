@@ -166,6 +166,28 @@ export class WorkItemStore {
     return rows.map(toItem);
   }
 
+  /**
+   * Deletes the item with its runs (and their events), documents, gates and verifications.
+   * Follow-ups of the item are kept and unlinked from it.
+   */
+  delete(id: string): void {
+    this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM runs WHERE work_item_id = ?`).run(id);
+      this.db.prepare(`UPDATE work_items SET parent_id = NULL WHERE parent_id = ?`).run(id);
+      this.db.prepare(`DELETE FROM work_items WHERE id = ?`).run(id);
+    })();
+  }
+
+  /** Repositories targeted by work items, with how often and when last. */
+  repoUsage(): { path: string; workItems: number; lastUsedAt: string }[] {
+    return this.db
+      .prepare(
+        `SELECT repo_path AS path, COUNT(*) AS workItems, MAX(created_at) AS lastUsedAt
+         FROM work_items GROUP BY repo_path`,
+      )
+      .all() as { path: string; workItems: number; lastUsedAt: string }[];
+  }
+
   update(id: string, patch: WorkItemPatch, updatedAt: string): WorkItem {
     const entries = Object.entries(patch).filter(([k]) => k in PATCH_COLUMNS) as [
       keyof WorkItemPatch,
