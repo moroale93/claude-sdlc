@@ -63,7 +63,8 @@ export class SdkExecutor implements AgentExecutor {
       // the agent only sees its own tools. Per-agent MCP will be an explicit option.
       strictMcpConfig: true,
       mcpServers: {},
-      env: { ...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+      // FOUNDRY_AGENT lets project hooks (e.g. .claude/hooks/architecture-doc.mjs) skip agent runs.
+      env: { ...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: "false", FOUNDRY_AGENT: "1" },
       systemPrompt: { type: "preset", preset: "claude_code", append: agent.systemPrompt },
       outputFormat: outputSchema ? { type: "json_schema", schema: outputSchema } : undefined,
       hooks: { PreToolUse: [{ hooks: [guardHook] }] },

@@ -1,0 +1,290 @@
+# Architecture
+
+Agent Foundry is a local, single-user web app. It runs the stages of Anthropic's
+[AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook) with
+temporary Claude Code agents. A human approves the output of each stage, and git records every
+draft and decision.
+
+This document describes how the pieces fit together. For setup and usage see the
+[README](../README.md); for working conventions see [CLAUDE.md](../CLAUDE.md).
+
+> A Claude Code Stop hook (`.claude/hooks/architecture-doc.mjs`) asks for this document to be
+> reviewed whenever a session changes architecture-relevant code. Keep it accurate.
+
+## System overview
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    UI["apps/web<br/>React + Vite"]
+  end
+  subgraph Server["apps/server (Fastify, 127.0.0.1:4317)"]
+    API["app.ts<br/>REST + WebSocket"]
+    WF["workflow/service.ts<br/>stage machine"]
+    RM["runner/runManager.ts<br/>queue + persistence"]
+    EX["runner/sdkExecutor.ts"]
+    GIT["git.ts"]
+    DB[("SQLite<br/>.foundry/foundry.db")]
+    BUS["bus.ts<br/>EventBus"]
+  end
+  CLI["claude CLI<br/>(via Agent SDK)"]
+  REPO[("Target git repo<br/>+ worktrees")]
+  AG[".claude/agents/*.md"]
+
+  UI -- "HTTP /api" --> API
+  BUS -- "WS /api/ws" --> UI
+  API --> WF
+  API --> RM
+  WF --> RM
+  WF --> GIT
+  RM --> EX
+  EX --> CLI
+  CLI -- "tools in worktree" --> REPO
+  GIT --> REPO
+  WF --> DB
+  RM --> DB
+  RM --> BUS
+  WF --> BUS
+  AG -. "re-read per request" .-> RM
+```
+
+| Package           | Role                                                                       |
+| ----------------- | -------------------------------------------------------------------------- |
+| `packages/shared` | zod schemas and derived types: the contract between server and web.        |
+| `apps/server`     | Fastify 5 API, workflow engine, agent runner, git integration, SQLite.     |
+| `apps/web`        | React 18 UI: work items, gates, live agent timeline, diff, audit, metrics. |
+
+The server imports `@foundry/shared` from its compiled `dist`. The web app and the tests use the
+sources.
+
+## Two kinds of work
+
+- **Ad-hoc runs**: one agent, one prompt and one folder, with no pipeline. They are handled
+  entirely by `RunManager`. They're useful for trying out an agent.
+- **Work items**: a change that goes through the pipeline. `WorkflowService` owns them and
+  starts a run for each stage.
+
+Both use the same runner. A work item's runs are ordinary runs tagged with `work_item_id`,
+`stage` and, for a resumed session, `parent_run_id`.
+
+## Agent execution (`apps/server/src/runner/`)
+
+```mermaid
+sequenceDiagram
+  participant C as Caller (API / WorkflowService)
+  participant RM as RunManager
+  participant EX as SdkExecutor
+  participant SDK as Agent SDK / claude CLI
+  participant G as guard.ts (PreToolUse)
+  participant DB as SQLite
+  participant B as EventBus
+
+  C->>RM: create(request, {workItemId, stage, resume, outputSchema})
+  RM->>DB: insert run (queued)
+  RM->>RM: wait for a slot (FOUNDRY_MAX_CONCURRENT)
+  RM->>EX: execute(agent, prompt, cwd, abort, resume)
+  EX->>SDK: query(options)
+  loop each SDK message
+    SDK->>G: tool call?
+    G-->>SDK: allow / deny
+    SDK-->>EX: message
+    EX-->>RM: normalized AgentEvent
+    RM->>DB: append event
+    RM->>B: publish {type: "event"}
+  end
+  RM->>DB: final status, cost, tokens, session id
+  RM->>C: onFinished(run, result)
+```
+
+- **`registry.ts`** loads the `.claude/agents/*.md` files (frontmatter plus a system prompt). It
+  reads them again on every request, so edits apply without a restart. Foundry adds the
+  frontmatter fields `maxTurns`, `maxBudgetUsd` and `skills`.
+- **`executor.ts`** defines the `Executor` interface. **`sdkExecutor.ts`** is its only real
+  implementation and the only code that imports the SDK. Tests swap in scripted executors.
+- **SDK options** are chosen for isolation:
+  - `settingSources: ["project","local"]`, so no user-level settings;
+  - `strictMcpConfig` with no MCP servers, and claude.ai connectors disabled;
+  - `permissionMode: "dontAsk"`;
+  - only the agent's own `tools`, plus `Skill` when it has skills and `StructuredOutput` when
+    an output schema is set;
+  - the env marker `FOUNDRY_AGENT=1`, so project hooks can tell an agent run from a human
+    session.
+- **`guard.ts`** runs as a PreToolUse hook. It keeps file paths inside the run's folder. It
+  refuses dangerous Bash (`sudo`, `rm -rf` on `/` or home, `curl | sh`, `chmod 777`) and any
+  git command that commits, pushes, switches, resets, rebases, merges or edits worktrees and
+  branches. Foundry does those itself. This is best-effort, not a sandbox.
+- **`normalize.ts`** maps SDK messages to Foundry's `AgentEvent` union: `init`, `text`,
+  `tool_use`, `tool_result`, `permission_denied`, `result`, `error`. The `result` event carries
+  `structuredOutput`.
+- **`runManager.ts`** owns the queue, stopping (`AbortController`), resuming (`resume: sessionId`
+  for replies and rework) and persistence. Listeners registered with `onFinished` get each final
+  run. `recoverInterrupted()` marks runs left `running` by a crash as failed.
+
+## The pipeline (`apps/server/src/workflow/`)
+
+`stages.ts` holds the static definition, `STAGE_DEFS`:
+
+| Stage    | Label      | Agent         | Artifact (`intent/<slug>/`)     | Gate role     | Next   |
+| -------- | ---------- | ------------- | ------------------------------- | ------------- | ------ |
+| `intent` | Plan       | `intake`      | `intent.md`                     | product-owner | spec   |
+| `spec`   | Design     | `designer`    | `spec.md`                       | product-owner | plan   |
+| `plan`   | Build plan | `planner`     | `plan.md`                       | engineer      | build  |
+| `build`  | Build      | `implementer` | code + `build.md`               | — (auto)      | test   |
+| `test`   | Test       | `verifier`    | `test-report.md` (verdict)      | tech-lead     | review |
+| `review` | Review     | `reviewer`    | `review.md` (verdict) + `pr.md` | code-owner    | done   |
+
+### Work item states
+
+```mermaid
+stateDiagram-v2
+  [*] --> drafting: create
+  drafting --> needs_input: agent asked questions
+  needs_input --> drafting: human reply (resumes session)
+  drafting --> awaiting_approval: draft committed
+  drafting --> drafting: build → test, or auto-rework
+  drafting --> failed: run failed / no structured output / restart
+  failed --> drafting: retry
+  awaiting_approval --> drafting: accept → next stage, or request changes
+  awaiting_approval --> rejected: reject
+  awaiting_approval --> done: accept at review
+  done --> merged: merge
+  merged --> [*]
+```
+
+`stage` and `status` are separate fields on the item. `status` is one of `drafting`,
+`needs_input`, `awaiting_approval`, `done`, `merged`, `rejected` or `failed`. `stage` says where
+the item is in the pipeline.
+
+### How a stage runs (`service.ts`)
+
+1. **`create`** derives a slug, records the base branch and commit, and adds a git worktree at
+   `.foundry/worktrees/<repo>-<slug>` on branch `foundry/<slug>`. If the store insert fails, it
+   removes the worktree again. Then it starts the `intent` stage.
+2. **`startStage`** builds the prompt (`stagePrompt`), the previously accepted documents and, for
+   incidents, the parent's intent and spec. It starts a run with `STAGE_OUTPUT_SCHEMA`.
+3. **`onRunFinished`** reads the result with `parseStageOutput`:
+   - no valid structured output → the item becomes `failed`, showing the agent's last message;
+   - `status: "questions"` → `needs_input`;
+   - `status: "draft"` → Foundry writes the document, commits it as the agent and sets
+     `awaiting_approval`.
+   - Build is the exception: Foundry commits all worktree changes together with `build.md`, then
+     goes straight to Test.
+4. **Test** (`runTest`) first runs the verification command (`verify.ts`), then the verifier
+   agent. Both a failed command and a `fail` verdict send the work back to the implementer
+   through a resumed session, up to `MAX_AUTO_REWORK` times. After that, a human decides.
+5. **`gate`** records the decision as an empty commit and in the `gates` table:
+   - **accept** moves to the next stage;
+   - **request changes** resumes the same stage's session with the comment, except at test and
+     review, where it sends the work back to the implementer;
+   - **reject** ends the item.
+6. **Done**:
+   - **`merge`** runs `git merge --no-ff` in the main checkout. It only does so when that
+     checkout is on the base branch and clean.
+   - **`pullRequest`** pushes the branch and opens a PR with `gh`, using `pr.md` as the body.
+7. **`incident`** creates a child work item (`parentId`) that starts from the merged code. Its
+   intake prompt includes the parent's documents.
+8. **`recoverInterrupted`** runs at startup and fails any item whose stage was interrupted.
+
+### Structured stage output
+
+Every stage agent ends with a JSON answer delivered through the CLI's `StructuredOutput` tool:
+
+```text
+{ status: "questions" | "draft", document, questions[], concerns[], verdict: "pass" | "fail" | "none" }
+```
+
+Foundry, not the agent, writes and commits the file. Plain text is never committed as a
+document.
+
+### Verification (`verify.ts`)
+
+`loadVerifyConfig(repo, baseSha)` reads `foundry.json` (`{setup?, verify, verifyTimeoutSec?}`). If
+there isn't one, it uses a real `test` script from `package.json`. It reads both **at the base
+commit**, so the implementer cannot weaken its own checks. `runCommand` runs the command in a
+detached process group with a timeout and keeps the tail of the output.
+
+## Git as the audit trail (`git.ts`)
+
+| Commit        | Author                        | Content / trailers                                                                        |
+| ------------- | ----------------------------- | ----------------------------------------------------------------------------------------- |
+| Agent draft   | `Agent Foundry (<agent>)`     | the artifact; `Foundry-Agent`, `Foundry-Work-Item`, `Foundry-Artifact`, `Foundry-Verdict` |
+| Build         | `Agent Foundry (implementer)` | code changes + `build.md`                                                                 |
+| Gate decision | the human (from `git config`) | empty; `Approved-by` / `Requested-by` / `Rejected-by`, `Approver-Role`                    |
+| Merge         | the human                     | `--no-ff` merge into the base branch                                                      |
+
+- Every Foundry commit sets committer `Agent Foundry` and `-c commit.gpgsign=false`.
+- `commitFiles` refuses paths outside the worktree.
+- `diff` and `changedFiles` compare against the base commit and leave out `intent/`, so the
+  Changes view shows only code.
+
+## Persistence (`db.ts`, `workflow/store.ts`)
+
+SQLite at `.foundry/foundry.db` (better-sqlite3, synchronous), with numbered, append-only
+`MIGRATIONS`:
+
+| Table           | Holds                                                                                                                      |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `runs`          | every agent run: agent, prompt, cwd, status, cost, tokens, session id, work item / stage / parent run                      |
+| `events`        | the normalized `AgentEvent` stream of each run                                                                             |
+| `work_items`    | slug, repo, branch, worktree, base branch and commit, stage, status, questions, rework count, merge commit, PR URL, parent |
+| `artifacts`     | every version of every stage document, with commit and verdict                                                             |
+| `gates`         | every human decision: stage, version, decision, comment, approver, role, commit                                            |
+| `verifications` | each verification command run: attempt, command, exit code, output tail                                                    |
+
+`RunRepo` (db.ts) and `WorkItemStore` (store.ts) are thin repositories over these tables.
+`metrics.ts` computes per-stage cost, agent time, gate wait, first-pass acceptance,
+verification pass rate and cycle time from them.
+
+## API and live updates (`app.ts`, `bus.ts`)
+
+- **REST**, under `/api`:
+  - `health` and `agents`;
+  - `runs`: list, create, get, `stop`, `reply`;
+  - `work-items`: list, create, get, `diff`, `gate`, `reply`, `retry`, `merge`, `pull-request`,
+    `incident`;
+  - `metrics`.
+- **Errors**: zod errors → 400, `NotFoundError` → 404, `ConflictError` → 409.
+- **WebSocket `/api/ws`**: the in-process `EventBus` pushes `WsMessage`s (`run`, `event`,
+  `workItem`) to every connected client.
+- **Web side**: `useFoundry.ts` keeps live state from these messages and fetches item details on
+  demand through `api.ts`.
+
+## Web UI (`apps/web/src/`)
+
+- **`App.tsx`** switches between views: new work item, work item, new run, run, metrics.
+- **`WorkItemView.tsx`** has three parts:
+  - the stepper;
+  - the action panel for the current status (questions, gate, retry, merge or PR, incident);
+  - the tabs: Document (all versions), Changes (diff), Activity (live runs), Audit trail (commits
+    and decisions).
+- **`RunView.tsx` / `Timeline.tsx`** render an agent's event stream live. They are used on their
+  own for ad-hoc runs and embedded in Activity.
+- **`Markdown.tsx`** is a small, safe Markdown renderer for agent documents. It doesn't render
+  raw HTML.
+
+## Security model
+
+- The server and Vite listen on `127.0.0.1` only.
+- There are no accounts. Approvals use the target repo's git identity, and the role comes from
+  the stage.
+- Agents are limited by:
+  - their tool lists (only `implementer` can edit files);
+  - the guard hook;
+  - the absence of MCP servers and user settings;
+  - per-agent `maxTurns` and `maxBudgetUsd`.
+- Agents work in a separate worktree. The main checkout changes only through an explicit human
+  merge.
+- The guard is a safety net, not a sandbox. Run Foundry on repositories you trust, or in a
+  container or VM.
+
+## Extension points
+
+- **New or changed agent**: edit `.claude/agents/<name>.md`. A stage agent must keep the JSON
+  contract.
+- **New stage or gate role**:
+  - `STAGE_DEFS` and the prompts in `stages.ts`;
+  - the `Stage` enum in `packages/shared`;
+  - the labels in `apps/web/src/format.ts`.
+- **New persisted field**: add a new migration in `db.ts`. Never edit an old one. Then update
+  the zod schema in `packages/shared` and rebuild it.
+- **Another agent backend**: implement `Executor` and wire it in `index.ts`.

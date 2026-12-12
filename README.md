@@ -92,6 +92,8 @@ continue the session with follow-up messages.
 
 ## Structure
 
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the parts work together.
+
 ```
 .claude/agents/              intake, designer, planner, implementer, verifier, reviewer
 packages/shared/             zod schemas and types shared by server and UI

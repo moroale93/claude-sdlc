@@ -31,6 +31,12 @@ npx prettier --check "apps/**/*.{ts,tsx}" "packages/**/*.ts"
 
 ## Architecture
 
+The full description, with diagrams, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Keep it
+current: a Stop hook (`.claude/hooks/architecture-doc.mjs`, wired in `.claude/settings.json`) asks
+for a review when a session changes architecture-relevant code. Update the doc when the change
+alters something it describes; otherwise say it is still accurate. The summary below covers what
+you need most often.
+
 npm workspaces:
 - `packages/shared`: zod schemas and the types derived from them. This is the API contract
   between server and web.

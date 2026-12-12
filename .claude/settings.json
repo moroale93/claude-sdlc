@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/architecture-doc.mjs\" session-start",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/architecture-doc.mjs\" stop",
+            "timeout": 15,
+            "statusMessage": "Checking docs/ARCHITECTURE.md"
+          }
+        ]
+      }
+    ]
+  }
+}
