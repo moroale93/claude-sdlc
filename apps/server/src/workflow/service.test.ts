@@ -1,0 +1,370 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { AgentEvent, StageOutput, WorkItem } from "@foundry/shared";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { EventBus } from "../bus.js";
+import { openDatabase, SqliteRunRepo } from "../db.js";
+import { log } from "../git.js";
+import type { AgentExecutor, ExecuteParams, LoadedAgent } from "../runner/executor.js";
+import { RunManager } from "../runner/runManager.js";
+import { makeRepo } from "../testRepo.js";
+import { computeMetrics } from "./metrics.js";
+import { WorkflowService, type WorkflowDeps } from "./service.js";
+import { WorkItemStore } from "./store.js";
+
+const AGENTS = ["intake", "designer", "planner", "implementer", "verifier", "reviewer"];
+const agents = new Map<string, LoadedAgent>(
+  AGENTS.map((name) => [
+    name,
+    {
+      name,
+      description: name,
+      tools: ["Read"],
+      maxTurns: 5,
+      maxBudgetUsd: 1,
+      systemPrompt: "",
+      file: `/x/${name}.md`,
+    },
+  ]),
+);
+
+type Reply = Partial<StageOutput> | Error;
+type Script = (p: ExecuteParams, call: number) => Reply | Promise<Reply>;
+
+/** Fake executor driven by a per-agent script; keeps one session per agent. */
+class ScriptedExecutor implements AgentExecutor {
+  readonly calls: ExecuteParams[] = [];
+  constructor(private readonly scripts: Record<string, Script>) {}
+
+  async execute(p: ExecuteParams, emit: (e: AgentEvent) => void): Promise<void> {
+    this.calls.push(p);
+    const n = this.calls.filter((c) => c.agent.name === p.agent.name).length;
+    emit({
+      kind: "init",
+      sessionId: p.resume ?? `session-${p.agent.name}-${n}`,
+      model: "fake",
+      tools: [],
+      cwd: p.cwd,
+    });
+    const script = this.scripts[p.agent.name];
+    const out = script ? await script(p, n) : {};
+    if (out instanceof Error) throw out;
+    emit({
+      kind: "result",
+      subtype: "success",
+      isError: false,
+      text: null,
+      structuredOutput: {
+        status: "draft",
+        questions: [],
+        document: `# ${p.agent.name} document ${n}`,
+        title: "",
+        concerns: [],
+        verdict: "none",
+        ...out,
+      },
+      costUsd: 0.25,
+      numTurns: 1,
+      durationMs: 5,
+      inputTokens: 10,
+      outputTokens: 5,
+      errors: [],
+    });
+  }
+}
+
+const writeFeature = (p: ExecuteParams) =>
+  fs.writeFileSync(path.join(p.cwd, "src", "feature.js"), "export const feature = true;\n");
+
+const happyScripts: Record<string, Script> = {
+  intake: (_p, n) =>
+    n === 1
+      ? { status: "questions", questions: ["Who uses it?"] }
+      : { document: "# Intent\n\n## Problem\nNo feature.", title: "Add the feature" },
+  implementer: (p) => {
+    writeFeature(p);
+    return { document: "# Build notes\n\nAdded src/feature.js" };
+  },
+  verifier: () => ({ document: "# Test report\n\nPASS", verdict: "pass" }),
+  reviewer: () => ({ document: "# Review\n\nLooks good", verdict: "pass" }),
+};
+
+const gitOut = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, stdio: "pipe" }).toString().trim();
+
+describe("WorkflowService", () => {
+  let repoDir: string;
+  let worktreesDir: string;
+  let store: WorkItemStore;
+  let runs: SqliteRunRepo;
+  let manager: RunManager;
+  let workflow: WorkflowService;
+  let executor: ScriptedExecutor;
+  let published: WorkItem[];
+
+  const setup = (scripts: Record<string, Script>, extra: Partial<WorkflowDeps> = {}) => {
+    const db = openDatabase(":memory:");
+    runs = new SqliteRunRepo(db);
+    store = new WorkItemStore(db);
+    const bus = new EventBus();
+    published = [];
+    bus.subscribe((m) => {
+      if (m.type === "workItem") published.push(m.item);
+    });
+    executor = new ScriptedExecutor(scripts);
+    manager = new RunManager({
+      repo: runs,
+      bus,
+      executor,
+      loadAgents: () => agents,
+      maxConcurrent: 2,
+    });
+    workflow = new WorkflowService({ store, runs, manager, bus, worktreesDir, ...extra });
+  };
+
+  /** Performs an action and waits until the pipeline settles. */
+  const act = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const out = await fn();
+    await workflow.idle();
+    return out;
+  };
+  const item = (id: string) => workflow.detail(id).item;
+
+  beforeEach(() => {
+    repoDir = makeRepo();
+    // Verification: the implementer must have created src/feature.js.
+    fs.writeFileSync(
+      path.join(repoDir, "foundry.json"),
+      JSON.stringify({ verify: "test -f src/feature.js && echo verified" }),
+    );
+    execFileSync("git", ["add", "foundry.json"], { cwd: repoDir });
+    execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-qm", "foundry config"], {
+      cwd: repoDir,
+    });
+    worktreesDir = fs.mkdtempSync(path.join(os.tmpdir(), "foundry-wts-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(worktreesDir, { recursive: true, force: true });
+  });
+
+  it("walks a work item from idea to merge, with every artifact and approval in git", async () => {
+    setup(happyScripts);
+    const created = await act(() =>
+      workflow.create({ idea: "We need a feature flag", repo: path.join(repoDir, "src") }),
+    );
+    expect(created.branch).toMatch(/^foundry\/we-need-a-feature-flag-[0-9a-f]{4}$/);
+    expect(created.baseBranch).toBe("main");
+
+    // Intake asks first; the reply resumes the same session.
+    let current = item(created.id);
+    expect(current.status).toBe("needs_input");
+    expect(current.pendingQuestions).toEqual(["Who uses it?"]);
+    await act(() => workflow.reply(created.id, "Admins"));
+    expect(executor.calls.at(-1)).toMatchObject({ prompt: "Admins", resume: "session-intake-1" });
+    current = item(created.id);
+    expect(current).toMatchObject({
+      stage: "intent",
+      status: "awaiting_approval",
+      title: "Add the feature",
+    });
+    expect(
+      fs.readFileSync(path.join(current.worktreePath, `intent/${current.slug}/intent.md`), "utf8"),
+    ).toContain("## Problem");
+
+    // intent → spec → plan → build → test (automatic) → tech-lead gate
+    await act(() => workflow.gate(created.id, { decision: "accept" }));
+    expect(item(created.id)).toMatchObject({ stage: "spec", status: "awaiting_approval" });
+    await act(() => workflow.gate(created.id, { decision: "accept" }));
+    expect(item(created.id)).toMatchObject({ stage: "plan", status: "awaiting_approval" });
+    await act(() => workflow.gate(created.id, { decision: "accept" }));
+    expect(item(created.id)).toMatchObject({ stage: "test", status: "awaiting_approval" });
+
+    const detail = workflow.detail(created.id);
+    expect(detail.verifications).toHaveLength(1);
+    expect(detail.verifications[0]).toMatchObject({ passed: true, exitCode: 0 });
+    expect(detail.verifications[0]?.output).toContain("verified");
+    // The verifier saw the verification result in its prompt.
+    expect(executor.calls.find((c) => c.agent.name === "verifier")?.prompt).toContain(
+      "exit code 0 (passed)",
+    );
+
+    const diff = await workflow.diff(created.id);
+    expect(diff.stat).toContain("src/feature.js");
+    expect(diff.patch).not.toContain("intent/");
+
+    await act(() => workflow.gate(created.id, { decision: "accept" }));
+    expect(item(created.id)).toMatchObject({ stage: "review", status: "awaiting_approval" });
+    expect(
+      fs.readFileSync(path.join(current.worktreePath, `intent/${current.slug}/pr.md`), "utf8"),
+    ).toContain("src/feature.js");
+    await act(() => workflow.gate(created.id, { decision: "accept" }));
+    expect(item(created.id)).toMatchObject({ stage: "done", status: "done" });
+
+    const final = workflow.detail(created.id);
+    expect(final.artifacts.map((a) => `${a.stage}@${a.version}:${a.verdict}`)).toEqual([
+      "intent@1:none",
+      "spec@1:none",
+      "plan@1:none",
+      "build@1:none",
+      "test@1:pass",
+      "review@1:pass",
+    ]);
+    expect(final.gates.map((g) => `${g.stage}:${g.role}`)).toEqual([
+      "intent:product-owner",
+      "spec:product-owner",
+      "plan:engineer",
+      "test:tech-lead",
+      "review:code-owner",
+    ]);
+
+    // The branch is the audit trail: agent drafts and human approvals, with trailers.
+    const history = await log(current.worktreePath, 20);
+    expect(history).toContain("Agent Foundry (implementer) <foundry@localhost>");
+    expect(history).toContain("Approved-by: Ada Lovelace <ada@example.com>");
+    expect(history).toContain("Approver-Role: code-owner");
+    expect(history).toContain("Foundry-Verdict: pass");
+
+    // Merge into main, in the main checkout.
+    await act(() => workflow.merge(created.id));
+    const merged = item(created.id);
+    expect(merged.status).toBe("merged");
+    expect(gitOut(repoDir, "rev-parse", "HEAD")).toBe(merged.mergedSha);
+    expect(fs.existsSync(path.join(repoDir, "src", "feature.js"))).toBe(true);
+    expect(gitOut(repoDir, "log", "-1", "--format=%an%n%B")).toContain("Approved-by: Ada Lovelace");
+
+    // Live updates were published along the way.
+    expect(published.map((p) => p.status)).toContain("needs_input");
+
+    const m = computeMetrics(store, runs);
+    expect(m.workItems.byStatus).toEqual({ merged: 1 });
+    expect(m.totals.runs).toBe(7);
+    expect(m.totals.costUsd).toBeCloseTo(1.75);
+    expect(m.medianCycleTimeMs).not.toBeNull();
+    expect(m.verificationPassRate).toBe(1);
+    expect(m.stages.find((s) => s.stage === "intent")).toMatchObject({ runs: 2, firstPassRate: 1 });
+  });
+
+  it("sends failed verification back to the implementer, using the config from the base commit", async () => {
+    setup({
+      ...happyScripts,
+      implementer: (p, n) => {
+        if (n === 1) {
+          // Tries to neutralise verification instead of doing the work.
+          fs.writeFileSync(path.join(p.cwd, "foundry.json"), JSON.stringify({ verify: "true" }));
+          return { document: "# Build notes\n\nNothing yet" };
+        }
+        writeFeature(p);
+        return { document: "# Build notes\n\nAdded the feature" };
+      },
+    });
+    const created = await act(() =>
+      workflow.create({ idea: "x", repo: repoDir, title: "Feature" }),
+    );
+    await act(() => workflow.reply(created.id, "ok"));
+    for (let i = 0; i < 3; i++) await act(() => workflow.gate(created.id, { decision: "accept" }));
+
+    const detail = workflow.detail(created.id);
+    expect(detail.item).toMatchObject({
+      stage: "test",
+      status: "awaiting_approval",
+      buildAttempts: 1,
+    });
+    expect(detail.verifications.map((v) => v.passed)).toEqual([false, true]);
+    const second = executor.calls.filter((c) => c.agent.name === "implementer")[1]!;
+    expect(second.resume).toBe("session-implementer-1");
+    expect(second.prompt).toContain("verification command");
+    expect(detail.artifacts.filter((a) => a.stage === "build").map((a) => a.version)).toEqual([
+      1, 2,
+    ]);
+  });
+
+  it("requested changes resume the stage session; later-stage changes go back to the implementer", async () => {
+    setup(happyScripts);
+    const created = await act(() => workflow.create({ idea: "x", repo: repoDir }));
+    await act(() => workflow.reply(created.id, "ok"));
+
+    await expect(workflow.gate(created.id, { decision: "changes" })).rejects.toThrow(/comment/);
+    await act(() => workflow.gate(created.id, { decision: "changes", comment: "Add metrics" }));
+    const intakeCalls = executor.calls.filter((c) => c.agent.name === "intake");
+    expect(intakeCalls.at(-1)).toMatchObject({ resume: "session-intake-1" });
+    expect(intakeCalls.at(-1)?.prompt).toContain("Add metrics");
+    expect(workflow.detail(created.id).artifacts.map((a) => a.version)).toEqual([1, 2]);
+
+    for (let i = 0; i < 3; i++) await act(() => workflow.gate(created.id, { decision: "accept" }));
+    expect(item(created.id).stage).toBe("test");
+    await act(() => workflow.gate(created.id, { decision: "changes", comment: "Handle errors" }));
+    const impl = executor.calls.filter((c) => c.agent.name === "implementer");
+    expect(impl).toHaveLength(2);
+    expect(impl[1]?.prompt).toContain("Handle errors");
+    expect(item(created.id)).toMatchObject({
+      stage: "test",
+      status: "awaiting_approval",
+      buildAttempts: 1,
+    });
+  });
+
+  it("reject closes the item; gates refuse when none is open", async () => {
+    setup(happyScripts);
+    const created = await act(() => workflow.create({ idea: "x", repo: repoDir }));
+    await expect(workflow.gate(created.id, { decision: "accept" })).rejects.toThrow(/no gate/);
+    await act(() => workflow.reply(created.id, "ok"));
+    await act(() => workflow.gate(created.id, { decision: "reject", comment: "Not now" }));
+    expect(item(created.id).status).toBe("rejected");
+    expect(await log(item(created.id).worktreePath, 1)).toContain("Rejected-by: Ada Lovelace");
+    await expect(workflow.merge(created.id)).rejects.toThrow(/code owner/);
+  });
+
+  it("a failed run fails the item; retry starts the stage again", async () => {
+    let fail = true;
+    setup({
+      ...happyScripts,
+      intake: () => (fail ? new Error("model overloaded") : { document: "# Intent" }),
+    });
+    const created = await act(() => workflow.create({ idea: "x", repo: repoDir }));
+    expect(item(created.id)).toMatchObject({ status: "failed", error: "model overloaded" });
+    fail = false;
+    await act(() => workflow.retry(created.id));
+    expect(item(created.id).status).toBe("awaiting_approval");
+    await expect(workflow.retry(created.id)).rejects.toThrow();
+  });
+
+  it("an incident on shipped work opens a linked follow-up with the parent's documents", async () => {
+    setup({ ...happyScripts, intake: () => ({ document: "# Intent v1" }) });
+    const created = await act(() => workflow.create({ idea: "x", repo: repoDir }));
+    await expect(workflow.incident(created.id, { description: "boom" })).rejects.toThrow();
+    for (let i = 0; i < 5; i++) await act(() => workflow.gate(created.id, { decision: "accept" }));
+    expect(item(created.id).status).toBe("done");
+
+    const child = await act(() =>
+      workflow.incident(created.id, { description: "Crashes when the flag is off" }),
+    );
+    expect(child.parentId).toBe(created.id);
+    expect(child.title).toBe("Crashes when the flag is off");
+    expect(workflow.detail(created.id).children.map((c) => c.id)).toEqual([child.id]);
+    const prompt = executor.calls.at(-1)!.prompt;
+    expect(prompt).toContain("Crashes when the flag is off");
+    expect(prompt).toContain("# Intent v1");
+  });
+
+  it("opening a pull request needs the GitHub CLI", async () => {
+    setup(
+      { ...happyScripts, intake: () => ({ document: "# Intent" }) },
+      { hasGh: async () => false },
+    );
+    const created = await act(() => workflow.create({ idea: "x", repo: repoDir }));
+    await expect(workflow.pullRequest(created.id)).rejects.toThrow(/approved/);
+    for (let i = 0; i < 5; i++) await act(() => workflow.gate(created.id, { decision: "accept" }));
+    await expect(workflow.pullRequest(created.id)).rejects.toThrow(/gh\) is not installed/);
+  });
+
+  it("recoverInterrupted fails items left mid-stage", async () => {
+    setup({ ...happyScripts, intake: () => new Promise<Reply>(() => undefined) });
+    const created = await workflow.create({ idea: "x", repo: repoDir });
+    expect(workflow.recoverInterrupted()).toBe(1);
+    expect(item(created.id)).toMatchObject({ status: "failed" });
+  });
+});

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+.env.*
+# stato runtime dell'app: DB, worktree, artifact dei run
+.foundry/
+.DS_Store

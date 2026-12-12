@@ -1,0 +1,32 @@
+{
+  "name": "agent-foundry",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Orchestratore locale di agenti Claude Code per le fasi dell'SDLC",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run build -w @foundry/shared && concurrently -n server,web -c blue,magenta \"npm run dev -w @foundry/server\" \"npm run dev -w @foundry/web\"",
+    "build": "npm run build -w @foundry/shared && npm run build -w @foundry/server && npm run build -w @foundry/web",
+    "typecheck": "tsc -b packages/shared apps/server && tsc -p apps/server/tsconfig.test.json && npm run typecheck -w @foundry/web",
+    "test": "vitest run",
+    "lint": "eslint .",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "concurrently": "^9.1.0",
+    "eslint": "^9.17.0",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.18.1",
+    "vite": "^6.0.5",
+    "vitest": "^3.2.7"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
