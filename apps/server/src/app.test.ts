@@ -149,6 +149,9 @@ describe("API HTTP", () => {
     expect(notRepo.json.error).toContain("does not exist");
     expect((await call("GET", "/api/work-items/nope")).status).toBe(404);
     expect((await call("DELETE", "/api/work-items/nope")).status).toBe(404);
+    const restart = (stage: string) => call("POST", "/api/work-items/nope/restart", { stage });
+    expect((await restart("done")).status).toBe(400);
+    expect((await restart("spec")).status).toBe(404);
     const repos = await call("GET", "/api/repos");
     expect(repos.status).toBe(200);
     expect(repos.json.repos).toEqual([]);

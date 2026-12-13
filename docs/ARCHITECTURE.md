@@ -163,6 +163,20 @@ stateDiagram-v2
 `needs_input`, `awaiting_approval`, `done`, `merged`, `rejected` or `failed`. `stage` says where
 the item is in the pipeline.
 
+**`restart`** starts an item over from its current stage or an earlier one. It refuses merged
+items and items with a pull request, because the pushed branch would diverge, and it refuses
+while the verification command runs. Otherwise it:
+
+1. stops the item's active runs, like `delete`, and marks them superseded, so that
+   `onRunFinished` ignores their late result;
+2. resets the worktree to the commit where the stage began and cleans untracked files. That
+   commit is `baseSha` for intent, the latest accept gate of the previous stage, or the latest
+   build commit for test, since build has no gate;
+3. commits an empty restart record by the human;
+4. deletes the artifacts and gates of the discarded stages, and the verifications when test is
+   among them. Runs stay, for history and cost;
+5. resets `buildAttempts` when build is discarded, and starts the stage in a fresh session.
+
 **`delete`** removes an item in any state. It first stops the item's active runs and waits up to
 10 s for them to end. It refuses while the verification command runs, because that can't be
 interrupted. Then it removes the worktree and branch, deletes the item's runs (with their
@@ -235,6 +249,7 @@ detached process group with a timeout and keeps the tail of the output.
 | Agent draft   | `Agent Foundry (<agent>)`     | the artifact; `Foundry-Agent`, `Foundry-Work-Item`, `Foundry-Artifact`, `Foundry-Verdict` |
 | Build         | `Agent Foundry (implementer)` | code changes + `build.md`                                                                 |
 | Gate decision | the human (from `git config`) | empty; `Approved-by` / `Requested-by` / `Rejected-by`, `Approver-Role`                    |
+| Restart       | the human                     | empty; `Restarted-by`, `Foundry-Restart-From`, `Foundry-Discarded` (old head, stages)     |
 | Merge         | the human                     | `--no-ff` merge into the base branch                                                      |
 | New repo      | `Agent Foundry`               | `README.md`, the first commit of a repository Foundry created (`initRepo`)                |
 
@@ -266,8 +281,8 @@ verification pass rate and cycle time from them.
 - **REST**, under `/api`:
   - `health` and `agents`;
   - `runs`: list, create, get, `stop`, `reply`;
-  - `work-items`: list, create, get, delete, `diff`, `gate`, `reply`, `retry`, `merge`,
-    `pull-request`, `incident`;
+  - `work-items`: list, create, get, delete, `diff`, `gate`, `reply`, `retry`, `restart`,
+    `merge`, `pull-request`, `incident`;
   - `repos`: repositories to offer for a new work item (used ones, most recent first, then the
     git repositories in the projects folder);
   - `metrics`.
@@ -287,8 +302,8 @@ verification pass rate and cycle time from them.
   - the header, with a Delete button that asks for confirmation first;
   - the stepper;
   - the action panel for the current status (questions, gate, retry, merge or PR, incident);
-  - the tabs: Document (all versions), Changes (diff), Activity (live runs), Audit trail (commits
-    and decisions).
+  - the tabs: Document (all versions, with a "Restart from" bar on the current and earlier
+    stages), Changes (diff), Activity (live runs), Audit trail (commits and decisions).
 - **`RunView.tsx` / `Timeline.tsx`** render an agent's event stream live. They are used on their
   own for ad-hoc runs and embedded in Activity.
 - **`Markdown.tsx`** is a small, safe Markdown renderer for agent documents. It doesn't render

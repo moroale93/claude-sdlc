@@ -1,17 +1,19 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type {
-  Artifact,
-  CreateWorkItemRequest,
-  GateDecision,
-  GateRequest,
-  IncidentRequest,
-  RepoList,
-  Run,
-  WorkItem,
-  WorkItemDetail,
-  WorkItemDiff,
+import {
+  Stage,
+  type Artifact,
+  type CreateWorkItemRequest,
+  type GateDecision,
+  type GateRequest,
+  type IncidentRequest,
+  type RepoList,
+  type RestartRequest,
+  type Run,
+  type WorkItem,
+  type WorkItemDetail,
+  type WorkItemDiff,
 } from "@foundry/shared";
 import type { EventBus } from "../bus.js";
 import type { RunRepo } from "../db.js";
@@ -34,6 +36,7 @@ import {
   pullRequestBody,
   reworkPrompt,
   slugify,
+  STAGE_DEFS,
   STAGE_OUTPUT_SCHEMA,
   stageDef,
   stagePrompt,
@@ -82,6 +85,8 @@ export class WorkflowService {
   private readonly tasks = new Set<Promise<void>>();
   /** Items whose verification command is running: it can't be stopped, so delete waits. */
   private readonly testing = new Set<string>();
+  /** Runs stopped by a restart or delete: their late result must not touch the item. */
+  private readonly superseded = new Set<string>();
   private readonly now: () => string;
   private readonly runCommand: typeof runCommand;
   private readonly loadVerifyConfig: typeof loadVerifyConfig;
@@ -224,16 +229,7 @@ export class WorkflowService {
       if (this.testing.has(id)) {
         throw new ConflictError("The verification command is running: delete when it finishes");
       }
-      const active = this.deps.runs
-        .listRunsForWorkItem(id)
-        .filter((r) => this.deps.manager.isActive(r.id));
-      for (const run of active) this.deps.manager.stop(run.id);
-      for (let waited = 0; active.some((r) => this.deps.manager.isActive(r.id)); waited += 50) {
-        if (waited >= STOP_TIMEOUT_MS) {
-          throw new ConflictError("The agent did not stop in time: try again in a moment");
-        }
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
+      await this.stopRuns(id);
       await git.removeWorktree(item.repoPath, item.worktreePath, item.branch);
       this.deps.store.delete(id);
       this.deps.bus.publish({ type: "workItemDeleted", id });
@@ -252,6 +248,66 @@ export class WorkflowService {
       repo: parent.repoPath,
       title: req.title,
       parentId: parent.id,
+    });
+  }
+
+  /**
+   * Starts the work item over from `stage`: stops its agent, moves the branch back to where the
+   * stage began (dropping the documents, code and approvals of that stage and every later one),
+   * records the decision as a commit by the human, and runs the stage again in a fresh session.
+   */
+  async restart(id: string, req: RestartRequest): Promise<WorkItem> {
+    return this.exclusive(id, async () => {
+      const item = this.require(id);
+      if (item.status === "merged") {
+        throw new ConflictError("Merged work can't be restarted: report an incident instead");
+      }
+      if (item.prUrl) {
+        throw new ConflictError(
+          "A pull request is open for this branch: restarting would rewrite what was pushed",
+        );
+      }
+      const target = req.stage;
+      const order = Stage.options;
+      if (order.indexOf(target) > order.indexOf(item.stage)) {
+        throw new BadRequestError("Restart from the current stage or an earlier one");
+      }
+      if (this.testing.has(id)) {
+        throw new ConflictError("The verification command is running: restart when it finishes");
+      }
+      const def = this.requireDef({ stage: target });
+      const discarded = order.slice(order.indexOf(target)).filter((s) => s !== "done");
+      const from = this.stageStart(item, target);
+
+      await this.stopRuns(id);
+      const oldHead = (await git.head(item.worktreePath)).sha;
+      await git.resetHard(item.worktreePath, from);
+      const human = await git.userIdentity(item.repoPath);
+      const comment = req.comment?.trim() || "";
+      await git.commitEmpty(item.worktreePath, {
+        message: [`foundry(${target}): restarted from ${def.label}`, comment]
+          .filter(Boolean)
+          .join("\n\n"),
+        author: human,
+        trailers: {
+          "Restarted-by": `${human.name} <${human.email}>`,
+          "Foundry-Work-Item": item.slug,
+          "Foundry-Restart-From": target,
+          "Foundry-Discarded": `${oldHead.slice(0, 12)} (${discarded.join(", ")})`,
+        },
+      });
+      this.deps.store.discardStages(id, discarded);
+
+      const updated = this.update(id, {
+        stage: target,
+        status: "drafting",
+        error: null,
+        pendingQuestions: [],
+        stageEnteredAt: this.now(),
+        ...(order.indexOf(target) <= order.indexOf("build") && { buildAttempts: 0 }),
+      });
+      this.startStage(updated, target, { titleGiven: true });
+      return this.publish(id);
     });
   }
 
@@ -545,7 +601,7 @@ export class WorkflowService {
   }
 
   private async onRunFinished(run: Run, result: ResultEvent | undefined): Promise<void> {
-    if (!run.workItemId) return;
+    if (!run.workItemId || this.superseded.has(run.id)) return;
     const item = this.deps.store.get(run.workItemId);
     // Ignore stale runs (the item moved on, or another run is in charge).
     if (!item || item.stage !== run.stage || item.status !== "drafting") return;
@@ -665,6 +721,46 @@ export class WorkflowService {
       testVerdict: this.deps.store.latestArtifact(item.id, "test")?.verdict ?? "none",
       reviewVerdict,
     });
+  }
+
+  /**
+   * The commit where `stage` began on the item's branch: the base commit for intent, the
+   * acceptance of the previous stage, or the build commit for test (build has no gate).
+   */
+  private stageStart(item: WorkItem, stage: AgentStage): string {
+    if (stage === "intent") return item.baseSha;
+    const order = Stage.options;
+    const prev = order[order.indexOf(stage) - 1] as AgentStage;
+    if (STAGE_DEFS[prev].role) {
+      const accepted = this.deps.store
+        .listGates(item.id)
+        .filter((g) => g.stage === prev && g.decision === "accept")
+        .at(-1);
+      if (!accepted) {
+        throw new ConflictError(`No accepted ${STAGE_DEFS[prev].file} to restart from`);
+      }
+      return accepted.commitSha;
+    }
+    const last = this.deps.store.latestArtifact(item.id, prev);
+    if (!last) throw new ConflictError(`No ${STAGE_DEFS[prev].file} to restart from`);
+    return last.commitSha;
+  }
+
+  /** Stops the item's queued and running agents and waits until they have ended. */
+  private async stopRuns(id: string): Promise<void> {
+    const active = this.deps.runs
+      .listRunsForWorkItem(id)
+      .filter((r) => this.deps.manager.isActive(r.id));
+    for (const run of active) {
+      this.superseded.add(run.id);
+      this.deps.manager.stop(run.id);
+    }
+    for (let waited = 0; active.some((r) => this.deps.manager.isActive(r.id)); waited += 50) {
+      if (waited >= STOP_TIMEOUT_MS) {
+        throw new ConflictError("The agent did not stop in time: try again in a moment");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
   }
 
   private parentDocs(parentId: string): PromptContext["parentDocs"] {

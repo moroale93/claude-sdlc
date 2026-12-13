@@ -244,6 +244,14 @@ export const WorkItemDiff = z.object({
 });
 export type WorkItemDiff = z.infer<typeof WorkItemDiff>;
 
+/** Restart a work item from a stage: that stage and every later one start over. */
+export const RestartRequest = z.object({
+  stage: Stage.exclude(["done"]),
+  /** Why, recorded in the restart commit. */
+  comment: z.string().trim().max(5_000).optional(),
+});
+export type RestartRequest = z.infer<typeof RestartRequest>;
+
 export const IncidentRequest = z.object({
   description: z.string().min(1).max(20_000),
   title: z.string().min(1).max(120).optional(),

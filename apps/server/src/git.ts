@@ -151,6 +151,12 @@ export async function commitEmpty(worktree: string, options: CommitOptions): Pro
   return git(worktree, ["rev-parse", "HEAD"]);
 }
 
+/** Moves the worktree's branch back to `sha`, dropping later commits and any uncommitted file. */
+export async function resetHard(worktree: string, sha: string): Promise<void> {
+  await git(worktree, ["reset", "--hard", "-q", sha]);
+  await git(worktree, ["clean", "-fdq"]); // untracked leftovers; ignored files are kept
+}
+
 /** Content of `relPath` at commit `sha`, or null when the file does not exist there. */
 export async function showFile(repo: string, sha: string, relPath: string): Promise<string | null> {
   try {

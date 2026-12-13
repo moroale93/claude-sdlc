@@ -178,6 +178,26 @@ export class WorkItemStore {
     })();
   }
 
+  /**
+   * Forgets the results of `stages`: their documents and gate decisions, and the verification
+   * attempts when the test stage is among them. Runs stay: they are history and cost.
+   */
+  discardStages(id: string, stages: readonly Stage[]): void {
+    if (stages.length === 0) return;
+    const list = stages.map(() => "?").join(", ");
+    this.db.transaction(() => {
+      this.db
+        .prepare(`DELETE FROM artifacts WHERE work_item_id = ? AND stage IN (${list})`)
+        .run(id, ...stages);
+      this.db
+        .prepare(`DELETE FROM gates WHERE work_item_id = ? AND stage IN (${list})`)
+        .run(id, ...stages);
+      if (stages.includes("test")) {
+        this.db.prepare(`DELETE FROM verifications WHERE work_item_id = ?`).run(id);
+      }
+    })();
+  }
+
   /** Repositories targeted by work items, with how often and when last. */
   repoUsage(): { path: string; workItems: number; lastUsedAt: string }[] {
     return this.db

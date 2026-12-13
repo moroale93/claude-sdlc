@@ -6,6 +6,7 @@ import {
   GateRequest,
   IncidentRequest,
   ReplyRequest,
+  RestartRequest,
 } from "@foundry/shared";
 import Fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -124,6 +125,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   app.post<IdParams>("/api/work-items/:id/reply", async (req) =>
     deps.workflow.reply(req.params.id, ReplyRequest.parse(req.body).message),
+  );
+
+  app.post<IdParams>("/api/work-items/:id/restart", async (req) =>
+    deps.workflow.restart(req.params.id, RestartRequest.parse(req.body)),
   );
 
   app.post<IdParams>("/api/work-items/:id/retry", async (req) =>

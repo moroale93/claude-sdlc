@@ -6,6 +6,7 @@ import type {
   IncidentRequest,
   Metrics,
   RepoList,
+  RestartRequest,
   Run,
   StoredEvent,
   WorkItem,
@@ -56,6 +57,8 @@ export const api = {
   reply: (id: string, message: string) =>
     post(`${item(id)}/reply`, { message }).then(parse<WorkItem>),
   retry: (id: string) => post(`${item(id)}/retry`).then(parse<WorkItem>),
+  restart: (id: string, req: RestartRequest) =>
+    post(`${item(id)}/restart`, req).then(parse<WorkItem>),
   merge: (id: string) => post(`${item(id)}/merge`).then(parse<WorkItem>),
   pullRequest: (id: string) => post(`${item(id)}/pull-request`).then(parse<WorkItem>),
   incident: (id: string, req: IncidentRequest) =>

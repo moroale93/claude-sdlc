@@ -76,6 +76,9 @@ npm workspaces:
   - `merge` does a `--no-ff` merge in the main checkout, only when it is on the base branch and
     clean;
   - `incident` creates a child work item;
+  - `restart` goes back to the current or an earlier stage: it stops the runs, resets the branch
+    to where that stage began, deletes the later documents, gates and verifications, and reruns
+    the stage (not for merged items or open PRs);
   - `delete` stops the item's runs, removes its worktree and branch, and its rows (never the
     repository).
 - `verify.ts` reads the verification command from `foundry.json` (or the `package.json` test

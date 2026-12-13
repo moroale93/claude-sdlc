@@ -103,6 +103,12 @@ bare repository names are looked up; default: the folder that holds this checkou
 6. **Metrics** shows cost and agent time per stage, gate wait times, first-pass acceptance,
    verification pass rate and cycle time.
 
+**Restart from a stage** (Document tab, on the current stage or an earlier one) starts the item
+over from there. It stops the agent if one is running, moves the branch back to where that stage
+began, and discards the documents, code, approvals and verifications of that stage and every
+later one. A commit by you records the restart and its reason, then the stage's agent runs again
+in a fresh session. Merged items and items with a pushed PR can't be restarted.
+
 **Delete** (work item header) stops the item's agent if one is running, removes its worktree and
 branch, and deletes its runs, documents and approvals. Merged commits and the repository itself
 stay; commits that were never merged or pushed are lost. Follow-ups of the item are kept.

@@ -1,6 +1,7 @@
 import type {
   AgentInfo,
   GateDecisionKind,
+  RestartRequest,
   Run,
   Stage,
   StoredEvent,
@@ -470,6 +471,73 @@ function ActivityPanel({
   );
 }
 
+/**
+ * Offers to start the item over from the stage shown: that stage and every later one are
+ * discarded (documents, code, approvals, verifications) and the stage's agent runs again.
+ */
+function RestartBar({ item, stage }: { item: WorkItem; stage: Stage }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setError(null), [stage]);
+
+  const index = STAGE_INDEX[stage];
+  if (
+    stage === "done" ||
+    index > STAGE_INDEX[item.stage] ||
+    item.status === "merged" ||
+    item.prUrl
+  ) {
+    return null;
+  }
+  const later = STAGES.slice(index).filter((s) => s.stage !== "done");
+  const files = later.map((s) => s.artifact);
+  const touchesCode = later.some((s) => s.stage === "build");
+  const label = stageLabel(stage);
+
+  const restart = async () => {
+    const reason = window.prompt(
+      `Restart from ${label}?\n\n` +
+        `This stops the agent if one is running and discards ${files.join(", ")}` +
+        `${touchesCode ? ", the code changes" : ""} and their approvals. The ${STAGE_AGENT[stage]} ` +
+        `agent then starts ${label} again from a fresh session.\n\n` +
+        "Reason (optional, recorded in the restart commit):",
+      "",
+    );
+    if (reason === null) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.restart(item.id, {
+        stage: stage as RestartRequest["stage"],
+        comment: reason || undefined,
+      });
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto flex max-w-3xl items-center gap-3 px-6 pt-4 text-xs text-zinc-500">
+      <span className="flex-1">
+        {index === STAGE_INDEX[item.stage]
+          ? `Start ${label} over from scratch.`
+          : `Go back to ${label}: ${files.join(", ")}${touchesCode ? " and the code" : ""} will be discarded.`}
+      </span>
+      {error && <span className="text-rose-700">{error}</span>}
+      <button
+        type="button"
+        onClick={() => void restart()}
+        disabled={busy}
+        className="shrink-0 rounded-md border border-zinc-300 px-3 py-1.5 font-medium text-zinc-700 transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-40"
+      >
+        {busy ? "Restarting…" : `Restart from ${label}`}
+      </button>
+    </div>
+  );
+}
+
 /** Asks for confirmation, then deletes the item: worktree, branch and records. */
 function DeleteButton({ item, onDeleted }: { item: WorkItem; onDeleted: () => void }) {
   const [deleting, setDeleting] = useState(false);
@@ -657,7 +725,10 @@ export function WorkItemView({
         {!detail ? (
           <p className="p-6 text-sm text-zinc-500">Loading…</p>
         ) : tab === "document" ? (
-          <DocumentPanel detail={detail} stage={docStage} />
+          <>
+            <RestartBar item={item} stage={docStage} />
+            <DocumentPanel detail={detail} stage={docStage} />
+          </>
         ) : tab === "changes" ? (
           <DiffPanel itemId={item.id} refreshKey={item.updatedAt} />
         ) : tab === "activity" ? (

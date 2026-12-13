@@ -479,6 +479,92 @@ describe("WorkflowService", () => {
     expect(workflow.list()).toEqual([]);
   });
 
+  it("restart from a stage discards it and every later stage, then runs it again", async () => {
+    setup({ ...happyScripts, intake: () => ({ document: "# Intent" }) });
+    const created = await act(() => workflow.create({ idea: "x", repo: repoDir }));
+    for (let i = 0; i < 6; i++) await act(() => workflow.gate(created.id, { decision: "accept" }));
+    const done = item(created.id);
+    expect(done.status).toBe("done");
+    const feature = path.join(done.worktreePath, "src", "feature.js");
+    expect(fs.existsSync(feature)).toBe(true);
+    const architectCalls = () => executor.calls.filter((c) => c.agent.name === "architect").length;
+    expect(architectCalls()).toBe(1);
+
+    await act(() =>
+      workflow.restart(created.id, { stage: "architecture", comment: "Use SQLite instead" }),
+    );
+    const restarted = workflow.detail(created.id);
+    expect(restarted.item).toMatchObject({
+      stage: "architecture",
+      status: "awaiting_approval",
+      buildAttempts: 0,
+    });
+    expect(architectCalls()).toBe(2);
+    expect(restarted.artifacts.map((a) => `${a.stage}@${a.version}`)).toEqual([
+      "intent@1",
+      "spec@1",
+      "architecture@1",
+    ]);
+    expect(restarted.gates.map((g) => g.stage)).toEqual(["intent", "spec"]);
+    expect(restarted.verifications).toEqual([]);
+    // The code and later documents are gone from the branch; the decision is recorded.
+    expect(fs.existsSync(feature)).toBe(false);
+    expect(fs.existsSync(path.join(done.worktreePath, `intent/${done.slug}/plan.md`))).toBe(false);
+    const record = gitOut(done.worktreePath, "log", "-1", "--skip=1", "--format=%an%n%B");
+    expect(record).toContain("Ada Lovelace");
+    expect(record).toContain("restarted from Architecture");
+    expect(record).toContain("Use SQLite instead");
+    expect(record).toContain("Restarted-by: Ada Lovelace <ada@example.com>");
+    expect(record).toContain("Foundry-Restart-From: architecture");
+
+    // The pipeline goes on from there as usual.
+    for (let i = 0; i < 2; i++) await act(() => workflow.gate(created.id, { decision: "accept" }));
+    const again = workflow.detail(created.id);
+    expect(again.item).toMatchObject({ stage: "test", status: "awaiting_approval" });
+    expect(again.verifications).toHaveLength(1);
+    expect(fs.existsSync(feature)).toBe(true);
+  });
+
+  it("restart from test keeps the build and verifies it again", async () => {
+    setup(happyScripts);
+    const created = await act(() => workflow.create({ idea: "x", repo: repoDir }));
+    await act(() => workflow.reply(created.id, "ok"));
+    for (let i = 0; i < 4; i++) await act(() => workflow.gate(created.id, { decision: "accept" }));
+    expect(item(created.id).stage).toBe("test");
+    const implementer = () => executor.calls.filter((c) => c.agent.name === "implementer").length;
+    expect(implementer()).toBe(1);
+
+    await act(() => workflow.restart(created.id, { stage: "test" }));
+    const detail = workflow.detail(created.id);
+    expect(detail.item).toMatchObject({ stage: "test", status: "awaiting_approval" });
+    expect(implementer()).toBe(1);
+    expect(detail.verifications).toHaveLength(1);
+    expect(detail.artifacts.filter((a) => a.stage === "test").map((a) => a.version)).toEqual([1]);
+    expect(fs.existsSync(path.join(detail.item.worktreePath, "src", "feature.js"))).toBe(true);
+  });
+
+  it("restart stops the agent at work, and refuses later stages, merged items and open PRs", async () => {
+    setup({
+      ...happyScripts,
+      intake: (p, n) =>
+        n === 1
+          ? new Promise<Reply>((resolve) =>
+              p.signal.addEventListener("abort", () => resolve(new Error("aborted"))),
+            )
+          : { document: "# Intent" },
+    });
+    const created = await workflow.create({ idea: "x", repo: repoDir });
+    await expect(workflow.restart(created.id, { stage: "spec" })).rejects.toThrow(/earlier/);
+    await act(() => workflow.restart(created.id, { stage: "intent" }));
+    // The stopped run did not fail the item: the new intake run drafted the intent.
+    expect(item(created.id)).toMatchObject({ stage: "intent", status: "awaiting_approval" });
+
+    store.update(created.id, { prUrl: "https://example.com/pr/1" }, new Date().toISOString());
+    await expect(workflow.restart(created.id, { stage: "intent" })).rejects.toThrow(/pull request/);
+    store.update(created.id, { prUrl: null, status: "merged" }, new Date().toISOString());
+    await expect(workflow.restart(created.id, { stage: "intent" })).rejects.toThrow(/incident/);
+  });
+
   it("recoverInterrupted fails items left mid-stage", async () => {
     setup({ ...happyScripts, intake: () => new Promise<Reply>(() => undefined) });
     const created = await workflow.create({ idea: "x", repo: repoDir });
