@@ -3,7 +3,8 @@
 A local app that runs the **AI-native SDLC** from Anthropic's
 [playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook) with temporary
 Claude Code agents. You describe a change in your own words. Agents take it through intent,
-spec, plan, build, test and review on a branch of its own, and a human approves every stage.
+product design, architecture, plan, build, test and review on a branch of its own, and a human
+approves every stage.
 The branch's git history is the audit trail.
 
 Each agent is a `.claude/agents/<name>.md` file in the native Claude Code format. The server runs
@@ -13,23 +14,29 @@ it through the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk), wh
 ## The pipeline
 
 ```
-idea ─▶ intent ─▶ spec ─▶ plan ─▶ build ─▶ test ─▶ review ─▶ merge / PR
-          ▲         ▲       ▲        ▲        │        │
-        gate      gate    gate       └─ rework┴────────┘   (failed checks, requested changes)
+idea ─▶ intent ─▶ spec ─▶ architecture ─▶ plan ─▶ build ─▶ test ─▶ review ─▶ merge / PR
+          ▲         ▲          ▲             ▲        ▲        │        │
+        gate      gate       gate          gate       └─ rework┴────────┘
+                                                   (failed checks, requested changes)
 
 incident on shipped work ─▶ new linked work item (Maintain)
 ```
 
-| Stage      | Agent         | Commits                           | Gate          |
-| ---------- | ------------- | --------------------------------- | ------------- |
-| Plan       | `intake`      | `intent/<slug>/intent.md`         | product owner |
-| Design     | `designer`    | `spec.md`                         | product owner |
-| Build plan | `planner`     | `plan.md`                         | engineer      |
-| Build      | `implementer` | the code changes + `build.md`     | — (auto)      |
-| Test       | `verifier`    | `test-report.md` (pass/fail)      | tech lead     |
-| Review     | `reviewer`    | `review.md` (pass/fail) + `pr.md` | code owner    |
-| Done       | —             | merge commit, or a GitHub PR      | —             |
+| Stage          | Agent         | Commits                           | Gate          |
+| -------------- | ------------- | --------------------------------- | ------------- |
+| Plan           | `intake`      | `intent/<slug>/intent.md`         | product owner |
+| Product design | `designer`    | `spec.md`                         | product owner |
+| Architecture   | `architect`   | `architecture.md`                 | tech lead     |
+| Build plan     | `planner`     | `plan.md`                         | engineer      |
+| Build          | `implementer` | the code changes + `build.md`     | — (auto)      |
+| Test           | `verifier`    | `test-report.md` (pass/fail)      | tech lead     |
+| Review         | `reviewer`    | `review.md` (pass/fail) + `pr.md` | code owner    |
+| Done           | —             | merge commit, or a GitHub PR      | —             |
 
+- **Product design and architecture are separate.** The `designer` writes what users get and
+  how it behaves (requirements, user experience, acceptance criteria) for the product owner.
+  The `architect` then writes how the system builds it (components, data, interfaces,
+  decisions) for the tech lead. The planner follows the accepted architecture.
 - **One branch and worktree per work item.** `foundry/<slug>` is created from the repo's
   current HEAD, in `.foundry/worktrees/`. Your checkout is untouched until you press *Merge*.
 - **Agents draft, humans decide.** Foundry commits each draft with the agent as author.
@@ -108,7 +115,8 @@ continue the session with follow-up messages.
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the parts work together.
 
 ```
-.claude/agents/              intake, designer, planner, implementer, verifier, reviewer
+.claude/agents/              intake, designer, architect, planner, implementer, verifier,
+                             reviewer
 packages/shared/             zod schemas and types shared by server and UI
 apps/server/src/
   runner/sdkExecutor.ts      the only code that talks to the Agent SDK

@@ -35,10 +35,20 @@ export type CreateRunRequest = z.infer<typeof CreateRunRequest>;
 
 /**
  * Playbook stages. Each one leaves a committed artifact under `intent/<slug>/`:
- * intent.md → spec.md → plan.md → build.md + code diff → test-report.md → review.md + pr.md.
+ * intent.md → spec.md (product design) → architecture.md (technical design) → plan.md →
+ * build.md + code diff → test-report.md → review.md + pr.md.
  * `done` is the Maintain stage: the work is approved and can be merged or followed up.
  */
-export const Stage = z.enum(["intent", "spec", "plan", "build", "test", "review", "done"]);
+export const Stage = z.enum([
+  "intent",
+  "spec",
+  "architecture",
+  "plan",
+  "build",
+  "test",
+  "review",
+  "done",
+]);
 export type Stage = z.infer<typeof Stage>;
 
 export const Run = z.object({
@@ -158,7 +168,7 @@ export const RepoList = z.object({
 });
 export type RepoList = z.infer<typeof RepoList>;
 
-/** A committed version of a stage document (intent.md, spec.md, plan.md, build.md, ...). */
+/** A committed version of a stage document (intent.md, spec.md, architecture.md, ...). */
 export const Artifact = z.object({
   workItemId: z.string(),
   stage: Stage,

@@ -675,6 +675,7 @@ export class WorkflowService {
       branch: parent.branch,
       intent: this.deps.store.latestArtifact(parentId, "intent")?.content,
       spec: this.deps.store.latestArtifact(parentId, "spec")?.content,
+      architecture: this.deps.store.latestArtifact(parentId, "architecture")?.content,
     };
   }
 

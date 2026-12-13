@@ -82,6 +82,7 @@ describe("loadAgents", () => {
     const { agents, errors } = loadAgents(projectDir);
     expect(errors).toEqual([]);
     expect([...agents.keys()].sort()).toEqual([
+      "architect",
       "designer",
       "implementer",
       "intake",
@@ -90,12 +91,13 @@ describe("loadAgents", () => {
       "verifier",
     ]);
     // Only the implementer writes; every other stage agent is read-only.
-    for (const name of ["intake", "designer", "planner", "verifier", "reviewer"]) {
+    for (const name of ["intake", "designer", "architect", "planner", "verifier", "reviewer"]) {
       expect(agents.get(name)?.tools, name).not.toContain("Edit");
       expect(agents.get(name)?.tools, name).not.toContain("Write");
     }
     expect(agents.get("implementer")?.tools).toContain("Edit");
     expect(agents.get("designer")?.skills).toBe("all");
+    expect(agents.get("architect")?.skills).toBe("all");
     expect(agents.get("planner")?.skills).toBeUndefined();
   });
 });

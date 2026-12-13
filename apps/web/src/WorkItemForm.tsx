@@ -85,15 +85,16 @@ export function WorkItemForm({ onCreated }: Props) {
         <div>
           <h2 className="text-lg font-semibold">New work item</h2>
           <p className="mt-1 text-sm text-zinc-500">
-            Describe the change in your own words. Agents take it through intent, spec, plan, build,
-            test and review on a branch of its own; you approve every stage.
+            Describe the change in your own words. Agents take it through intent, product design,
+            architecture, plan, build, test and review on a branch of its own; you approve every
+            stage.
           </p>
         </div>
 
         <ol className="grid grid-cols-2 gap-2 text-xs text-zinc-600 sm:grid-cols-4">
           {[
             ["1 · Plan", "intake → intent.md"],
-            ["2 · Design", "designer → spec.md"],
+            ["2 · Design", "designer → spec.md, architect → architecture.md"],
             ["3 · Build", "planner → plan.md, implementer → code"],
             ["4 · Test & review", "verifier, reviewer → PR"],
           ].map(([h, d]) => (

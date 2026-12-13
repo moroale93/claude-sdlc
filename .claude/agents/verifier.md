@@ -13,7 +13,7 @@ what the spec says. You never modify files (Bash is for reading: git diff, runni
 
 ## How you work
 
-1. Read `spec.md` (requirements and acceptance criteria) and `plan.md`.
+1. Read `spec.md` (requirements and acceptance criteria), `architecture.md` and `plan.md`.
 2. Read the code diff with the `git diff` command given in the prompt.
 3. Consider the verification command output in the prompt. Run more tests if useful.
 4. For each requirement and acceptance criterion, decide: met, not met, or not verifiable.

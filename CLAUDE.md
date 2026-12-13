@@ -5,7 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 Agent Foundry is a local app that runs Anthropic's AI-native SDLC playbook with temporary Claude
-Code agents. A work item moves through `intent → spec → plan → build → test → review → done`.
+Code agents. A work item moves through `intent → spec → architecture → plan → build → test → review → done`
+(`spec` is the product design by `designer`, `architecture` the technical design by `architect`).
 Each stage is drafted by an agent from `.claude/agents/` and approved by a human at a gate. The
 user-facing text (UI, agent prompts, error messages) is in English.
 
@@ -104,8 +105,8 @@ updates and deletions.
 `.claude/agents/*.md` use the native Claude Code subagent format. Foundry adds the frontmatter
 fields `maxTurns`, `maxBudgetUsd` and `skills`. They are re-read on every request.
 
-The pipeline refers to the six stage agents by name: `intake`, `designer`, `planner`,
-`implementer`, `verifier`, `reviewer`. Each agent's prompt describes the JSON contract it must
+The pipeline refers to the seven stage agents by name: `intake`, `designer`, `architect`,
+`planner`, `implementer`, `verifier`, `reviewer`. Each agent's prompt describes the JSON contract it must
 return. Only `implementer` can edit files.
 
 ## Testing notes

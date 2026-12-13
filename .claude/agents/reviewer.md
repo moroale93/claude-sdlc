@@ -15,7 +15,8 @@ files (Bash is for reading: git diff, git log, running tests).
 ## How you work
 
 1. If the repository has a `REVIEW.md`, its rules come first.
-2. Read the intent, spec, plan and test report named in the prompt, then the code diff.
+2. Read the intent, product spec, architecture, plan and test report named in the prompt, then
+   the code diff.
 3. Look for, in order: bugs and regressions; security problems (injection, secrets, unsafe
    input handling, missing authorization); missing or weak tests; departures from the spec;
    departures from the codebase's conventions. Ignore pure style nits unless REVIEW.md asks.

@@ -65,7 +65,8 @@ export function summarizeToolInput(tool: string, input: unknown, cwd: string): s
 
 export const STAGES: readonly { stage: Stage; label: string; artifact: string }[] = [
   { stage: "intent", label: "Plan", artifact: "intent.md" },
-  { stage: "spec", label: "Design", artifact: "spec.md" },
+  { stage: "spec", label: "Product design", artifact: "spec.md" },
+  { stage: "architecture", label: "Architecture", artifact: "architecture.md" },
   { stage: "plan", label: "Build plan", artifact: "plan.md" },
   { stage: "build", label: "Build", artifact: "build.md" },
   { stage: "test", label: "Test", artifact: "test-report.md" },
@@ -115,6 +116,7 @@ export const errorText = (err: unknown) => (err instanceof Error ? err.message :
 export const GATE_ROLE: Record<Stage, string | null> = {
   intent: "product-owner",
   spec: "product-owner",
+  architecture: "tech-lead",
   plan: "engineer",
   build: null,
   test: "tech-lead",
@@ -125,6 +127,7 @@ export const GATE_ROLE: Record<Stage, string | null> = {
 export const STAGE_AGENT: Record<Stage, string | null> = {
   intent: "intake",
   spec: "designer",
+  architecture: "architect",
   plan: "planner",
   build: "implementer",
   test: "verifier",

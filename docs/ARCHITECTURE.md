@@ -124,14 +124,22 @@ sequenceDiagram
 
 `stages.ts` holds the static definition, `STAGE_DEFS`:
 
-| Stage    | Label      | Agent         | Artifact (`intent/<slug>/`)     | Gate role     | Next   |
-| -------- | ---------- | ------------- | ------------------------------- | ------------- | ------ |
-| `intent` | Plan       | `intake`      | `intent.md`                     | product-owner | spec   |
-| `spec`   | Design     | `designer`    | `spec.md`                       | product-owner | plan   |
-| `plan`   | Build plan | `planner`     | `plan.md`                       | engineer      | build  |
-| `build`  | Build      | `implementer` | code + `build.md`               | — (auto)      | test   |
-| `test`   | Test       | `verifier`    | `test-report.md` (verdict)      | tech-lead     | review |
-| `review` | Review     | `reviewer`    | `review.md` (verdict) + `pr.md` | code-owner    | done   |
+| Stage          | Label          | Agent         | Artifact (`intent/<slug>/`)     | Gate role     | Next         |
+| -------------- | -------------- | ------------- | ------------------------------- | ------------- | ------------ |
+| `intent`       | Plan           | `intake`      | `intent.md`                     | product-owner | spec         |
+| `spec`         | Product design | `designer`    | `spec.md`                       | product-owner | architecture |
+| `architecture` | Architecture   | `architect`   | `architecture.md`               | tech-lead     | plan         |
+| `plan`         | Build plan     | `planner`     | `plan.md`                       | engineer      | build        |
+| `build`        | Build          | `implementer` | code + `build.md`               | — (auto)      | test         |
+| `test`         | Test           | `verifier`    | `test-report.md` (verdict)      | tech-lead     | review       |
+| `review`       | Review         | `reviewer`    | `review.md` (verdict) + `pr.md` | code-owner    | done         |
+
+Design is split in two stages with separate owners. `spec` is the **product design**: the
+`designer` writes requirements, the user experience and acceptance criteria, and the product
+owner approves them. `architecture` is the **technical design**: the `architect` reads the
+accepted spec and writes components, data, interfaces and decisions, and the tech lead approves
+them. The planner, implementer, verifier and reviewer read both. Items created before the split
+keep their stage. One that was already past `spec` has no `architecture.md`.
 
 ### Work item states
 
@@ -178,7 +186,7 @@ events), documents, gates and verifications, unlinks its follow-ups, and publish
    created it. Then it starts the `intent` stage.
 
 2. **`startStage`** builds the prompt (`stagePrompt`), the previously accepted documents and, for
-   incidents, the parent's intent and spec. It starts a run with `STAGE_OUTPUT_SCHEMA`.
+   incidents, the parent's intent, spec and architecture. It starts a run with `STAGE_OUTPUT_SCHEMA`.
 3. **`onRunFinished`** reads the result with `parseStageOutput`:
    - no valid structured output → the item becomes `failed`, showing the agent's last message;
    - `status: "questions"` → `needs_input`;
@@ -309,9 +317,10 @@ verification pass rate and cycle time from them.
 - **New or changed agent**: edit `.claude/agents/<name>.md`. A stage agent must keep the JSON
   contract.
 - **New stage or gate role**:
-  - `STAGE_DEFS` and the prompts in `stages.ts`;
+  - `STAGE_DEFS`, `DOCUMENT_STAGES` and the prompts in `stages.ts`;
   - the `Stage` enum in `packages/shared`;
-  - the labels in `apps/web/src/format.ts`.
+  - `STAGES`, `GATE_ROLE` and `STAGE_AGENT` in `apps/web/src/format.ts`;
+  - the agent in `.claude/agents/`.
 - **New persisted field**: add a new migration in `db.ts`. Never edit an old one. Then update
   the zod schema in `packages/shared` and rebuild it.
 - **Another agent backend**: implement `Executor` and wire it in `index.ts`.

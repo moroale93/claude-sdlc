@@ -26,12 +26,22 @@ export const STAGE_DEFS: Record<AgentStage, StageDef> = {
     role: "product-owner",
     next: "spec",
   },
+  // Product design: what users get and how it behaves. Technical design is the next stage.
   spec: {
     stage: "spec",
-    label: "Design",
+    label: "Product design",
     agent: "designer",
     file: "spec.md",
     role: "product-owner",
+    next: "architecture",
+  },
+  // Technical design: how the system implements the accepted product design.
+  architecture: {
+    stage: "architecture",
+    label: "Architecture",
+    agent: "architect",
+    file: "architecture.md",
+    role: "tech-lead",
     next: "plan",
   },
   plan: {
@@ -70,7 +80,7 @@ export const STAGE_DEFS: Record<AgentStage, StageDef> = {
 };
 
 /** Stages whose document is written by the agent and committed by Foundry. */
-export const DOCUMENT_STAGES: readonly AgentStage[] = ["intent", "spec", "plan"];
+export const DOCUMENT_STAGES: readonly AgentStage[] = ["intent", "spec", "architecture", "plan"];
 
 /** Verification failures / failed verdicts sent back to the implementer before a human decides. */
 export const MAX_AUTO_REWORK = 2;
@@ -167,7 +177,13 @@ export interface PromptContext {
   /** Test stage: what the verification command reported. */
   verification?: { command: string; exitCode: number | null; passed: boolean; output: string };
   /** Maintain: documents of the work item this one follows up. */
-  parentDocs?: { title: string; branch: string; intent?: string; spec?: string };
+  parentDocs?: {
+    title: string;
+    branch: string;
+    intent?: string;
+    spec?: string;
+    architecture?: string;
+  };
 }
 
 /** Prompt that starts a stage from scratch (fresh session). */
@@ -191,9 +207,11 @@ export function stagePrompt(stage: AgentStage, ctx: PromptContext): string {
           ? [
               "",
               `This is a follow-up of the earlier work item "${ctx.parentDocs.title}"`,
-              `(branch ${ctx.parentDocs.branch}). Its accepted intent and spec, for context:`,
+              `(branch ${ctx.parentDocs.branch}). Its accepted intent, product design and`,
+              "architecture, for context:",
               quote(ctx.parentDocs.intent ?? "(no intent.md)"),
               quote(ctx.parentDocs.spec ?? "(no spec.md)"),
+              quote(ctx.parentDocs.architecture ?? "(no architecture.md)"),
             ].join("\n")
           : "",
         "",
@@ -203,19 +221,27 @@ export function stagePrompt(stage: AgentStage, ctx: PromptContext): string {
       return [
         `Work item "${item.slug}": the product owner accepted ${dir}/intent.md. Read it first.`,
         "",
-        `Write the requirements-and-design spec. It will be committed as ${dir}/spec.md.`,
+        "Write the product design: requirements, the user experience and acceptance criteria.",
+        "Leave the technical design (components, data, APIs) to the architect, who works from",
+        `your accepted spec next. It will be committed as ${dir}/spec.md.`,
+      ].join("\n");
+    case "architecture":
+      return [
+        `Work item "${item.slug}": ${dir}/intent.md and the product design ${dir}/spec.md are`,
+        "accepted. Read both, then study the code and write the technical design that implements",
+        `the spec. It will be committed as ${dir}/architecture.md. Do not modify any file.`,
       ].join("\n");
     case "plan":
       return [
-        `Work item "${item.slug}": ${dir}/intent.md and ${dir}/spec.md are accepted. Read both,`,
-        "then explore the code and write the implementation plan.",
-        `It will be committed as ${dir}/plan.md. Do not modify any file.`,
+        `Work item "${item.slug}": ${dir}/intent.md, ${dir}/spec.md and ${dir}/architecture.md`,
+        "are accepted. Read them, then explore the code and write the implementation plan that",
+        `follows the architecture. It will be committed as ${dir}/plan.md. Do not modify any file.`,
       ].join("\n");
     case "build":
       return [
         `Work item "${item.slug}": the engineer accepted ${dir}/plan.md.`,
-        `Read ${dir}/intent.md, ${dir}/spec.md and ${dir}/plan.md, then implement the plan in this`,
-        "folder, with tests. Run the tests before you finish.",
+        `Read ${dir}/intent.md, ${dir}/spec.md, ${dir}/architecture.md and ${dir}/plan.md, then`,
+        "implement the plan in this folder, with tests. Run the tests before you finish.",
         "",
         "Do not commit, switch branches or edit the files in intent/: Foundry commits your changes",
         `together with your build notes (${dir}/build.md).`,
@@ -225,7 +251,8 @@ export function stagePrompt(stage: AgentStage, ctx: PromptContext): string {
       return [
         `Work item "${item.slug}": the implementation is committed. Verify it.`,
         "",
-        `Read ${dir}/spec.md and ${dir}/plan.md, then inspect the code changes with:`,
+        `Read ${dir}/spec.md, ${dir}/architecture.md and ${dir}/plan.md, then inspect the code`,
+        "changes with:",
         `  ${codeDiff}`,
         "",
         v
@@ -245,7 +272,8 @@ export function stagePrompt(stage: AgentStage, ctx: PromptContext): string {
         `Work item "${item.slug}": the tech lead accepted the test report. Review the change`,
         "the way a careful code owner reviews a pull request.",
         "",
-        `Context: ${dir}/intent.md, ${dir}/spec.md, ${dir}/plan.md, ${dir}/test-report.md.`,
+        `Context: ${dir}/intent.md, ${dir}/spec.md, ${dir}/architecture.md, ${dir}/plan.md,`,
+        `${dir}/test-report.md. Check that the code follows the accepted architecture.`,
         `Code changes: ${codeDiff}`,
         "If the repository has a REVIEW.md, apply its rules first.",
         "",
@@ -290,7 +318,9 @@ export function pullRequestBody(args: {
     "",
     "## Why",
     "",
-    `Intent: [${dir}/intent.md](${dir}/intent.md) · Spec: [${dir}/spec.md](${dir}/spec.md) · ` +
+    `Intent: [${dir}/intent.md](${dir}/intent.md) · ` +
+      `Product design: [${dir}/spec.md](${dir}/spec.md) · ` +
+      `Architecture: [${dir}/architecture.md](${dir}/architecture.md) · ` +
       `Plan: [${dir}/plan.md](${dir}/plan.md)`,
     "",
     "## Changes",

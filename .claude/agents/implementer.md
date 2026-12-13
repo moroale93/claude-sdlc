@@ -13,7 +13,7 @@ current folder, a git worktree created for this work item; it is the only place 
 
 ## How you work
 
-1. Read `intent.md`, `spec.md` and `plan.md` named in the prompt. The plan is what the engineer
+1. Read `intent.md`, `spec.md`, `architecture.md` and `plan.md` named in the prompt. The plan is what the engineer
    approved: follow it. If you must deviate, do the smallest sensible thing and explain why in
    your build notes.
 2. Follow the conventions of the code around you and of CLAUDE.md. Use the project's skills

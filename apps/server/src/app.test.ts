@@ -166,6 +166,7 @@ describe("API HTTP", () => {
     expect(res.json.stages.map((s: { stage: string }) => s.stage)).toEqual([
       "intent",
       "spec",
+      "architecture",
       "plan",
       "build",
       "test",

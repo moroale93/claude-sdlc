@@ -14,7 +14,15 @@ import { computeMetrics } from "./metrics.js";
 import { WorkflowService, type WorkflowDeps } from "./service.js";
 import { WorkItemStore } from "./store.js";
 
-const AGENTS = ["intake", "designer", "planner", "implementer", "verifier", "reviewer"];
+const AGENTS = [
+  "intake",
+  "designer",
+  "architect",
+  "planner",
+  "implementer",
+  "verifier",
+  "reviewer",
+];
 const agents = new Map<string, LoadedAgent>(
   AGENTS.map((name) => [
     name,
@@ -189,11 +197,23 @@ describe("WorkflowService", () => {
       fs.readFileSync(path.join(current.worktreePath, `intent/${current.slug}/intent.md`), "utf8"),
     ).toContain("## Problem");
 
-    // intent → spec → plan → build → test (automatic) → tech-lead gate
+    // intent → spec → architecture → plan → build → test (automatic) → tech-lead gate
     await act(() => workflow.gate(created.id, { decision: "accept" }));
     expect(item(created.id)).toMatchObject({ stage: "spec", status: "awaiting_approval" });
+    expect(executor.calls.at(-1)?.agent.name).toBe("designer");
+    await act(() => workflow.gate(created.id, { decision: "accept" }));
+    expect(item(created.id)).toMatchObject({ stage: "architecture", status: "awaiting_approval" });
+    expect(executor.calls.at(-1)).toMatchObject({ agent: { name: "architect" } });
+    expect(executor.calls.at(-1)?.prompt).toContain("/spec.md");
+    expect(
+      fs.readFileSync(
+        path.join(current.worktreePath, `intent/${current.slug}/architecture.md`),
+        "utf8",
+      ),
+    ).toContain("architect document");
     await act(() => workflow.gate(created.id, { decision: "accept" }));
     expect(item(created.id)).toMatchObject({ stage: "plan", status: "awaiting_approval" });
+    expect(executor.calls.at(-1)?.prompt).toContain("/architecture.md");
     await act(() => workflow.gate(created.id, { decision: "accept" }));
     expect(item(created.id)).toMatchObject({ stage: "test", status: "awaiting_approval" });
 
@@ -222,6 +242,7 @@ describe("WorkflowService", () => {
     expect(final.artifacts.map((a) => `${a.stage}@${a.version}:${a.verdict}`)).toEqual([
       "intent@1:none",
       "spec@1:none",
+      "architecture@1:none",
       "plan@1:none",
       "build@1:none",
       "test@1:pass",
@@ -230,6 +251,7 @@ describe("WorkflowService", () => {
     expect(final.gates.map((g) => `${g.stage}:${g.role}`)).toEqual([
       "intent:product-owner",
       "spec:product-owner",
+      "architecture:tech-lead",
       "plan:engineer",
       "test:tech-lead",
       "review:code-owner",
@@ -255,8 +277,8 @@ describe("WorkflowService", () => {
 
     const m = computeMetrics(store, runs);
     expect(m.workItems.byStatus).toEqual({ merged: 1 });
-    expect(m.totals.runs).toBe(7);
-    expect(m.totals.costUsd).toBeCloseTo(1.75);
+    expect(m.totals.runs).toBe(8);
+    expect(m.totals.costUsd).toBeCloseTo(2);
     expect(m.medianCycleTimeMs).not.toBeNull();
     expect(m.verificationPassRate).toBe(1);
     expect(m.stages.find((s) => s.stage === "intent")).toMatchObject({ runs: 2, firstPassRate: 1 });
@@ -279,7 +301,7 @@ describe("WorkflowService", () => {
       workflow.create({ idea: "x", repo: repoDir, title: "Feature" }),
     );
     await act(() => workflow.reply(created.id, "ok"));
-    for (let i = 0; i < 3; i++) await act(() => workflow.gate(created.id, { decision: "accept" }));
+    for (let i = 0; i < 4; i++) await act(() => workflow.gate(created.id, { decision: "accept" }));
 
     const detail = workflow.detail(created.id);
     expect(detail.item).toMatchObject({
@@ -308,7 +330,7 @@ describe("WorkflowService", () => {
     expect(intakeCalls.at(-1)?.prompt).toContain("Add metrics");
     expect(workflow.detail(created.id).artifacts.map((a) => a.version)).toEqual([1, 2]);
 
-    for (let i = 0; i < 3; i++) await act(() => workflow.gate(created.id, { decision: "accept" }));
+    for (let i = 0; i < 4; i++) await act(() => workflow.gate(created.id, { decision: "accept" }));
     expect(item(created.id).stage).toBe("test");
     await act(() => workflow.gate(created.id, { decision: "changes", comment: "Handle errors" }));
     const impl = executor.calls.filter((c) => c.agent.name === "implementer");
@@ -350,7 +372,7 @@ describe("WorkflowService", () => {
     setup({ ...happyScripts, intake: () => ({ document: "# Intent v1" }) });
     const created = await act(() => workflow.create({ idea: "x", repo: repoDir }));
     await expect(workflow.incident(created.id, { description: "boom" })).rejects.toThrow();
-    for (let i = 0; i < 5; i++) await act(() => workflow.gate(created.id, { decision: "accept" }));
+    for (let i = 0; i < 6; i++) await act(() => workflow.gate(created.id, { decision: "accept" }));
     expect(item(created.id).status).toBe("done");
 
     const child = await act(() =>
@@ -371,7 +393,7 @@ describe("WorkflowService", () => {
     );
     const created = await act(() => workflow.create({ idea: "x", repo: repoDir }));
     await expect(workflow.pullRequest(created.id)).rejects.toThrow(/approved/);
-    for (let i = 0; i < 5; i++) await act(() => workflow.gate(created.id, { decision: "accept" }));
+    for (let i = 0; i < 6; i++) await act(() => workflow.gate(created.id, { decision: "accept" }));
     await expect(workflow.pullRequest(created.id)).rejects.toThrow(/gh\) is not installed/);
   });
 
@@ -425,7 +447,7 @@ describe("WorkflowService", () => {
   it("delete removes the worktree, the branch and the records, and keeps follow-ups", async () => {
     setup({ ...happyScripts, intake: () => ({ document: "# Intent" }) });
     const parent = await act(() => workflow.create({ idea: "x", repo: repoDir }));
-    for (let i = 0; i < 5; i++) await act(() => workflow.gate(parent.id, { decision: "accept" }));
+    for (let i = 0; i < 6; i++) await act(() => workflow.gate(parent.id, { decision: "accept" }));
     const child = await act(() => workflow.incident(parent.id, { description: "boom" }));
     const { worktreePath, branch } = item(parent.id);
 
