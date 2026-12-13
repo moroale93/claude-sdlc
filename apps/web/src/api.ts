@@ -12,6 +12,7 @@ import type {
   WorkItem,
   WorkItemDetail,
   WorkItemDiff,
+  WorkItemReplyRequest,
 } from "@foundry/shared";
 
 async function parse<T>(res: Response): Promise<T> {
@@ -54,8 +55,8 @@ export const api = {
   createWorkItem: (req: CreateWorkItemRequest) =>
     post("/api/work-items", req).then(parse<WorkItem>),
   gate: (id: string, req: GateRequest) => post(`${item(id)}/gate`, req).then(parse<WorkItem>),
-  reply: (id: string, message: string) =>
-    post(`${item(id)}/reply`, { message }).then(parse<WorkItem>),
+  reply: (id: string, req: WorkItemReplyRequest) =>
+    post(`${item(id)}/reply`, req).then(parse<WorkItem>),
   retry: (id: string) => post(`${item(id)}/retry`).then(parse<WorkItem>),
   restart: (id: string, req: RestartRequest) =>
     post(`${item(id)}/restart`, req).then(parse<WorkItem>),

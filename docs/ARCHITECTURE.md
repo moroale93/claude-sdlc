@@ -122,6 +122,29 @@ sequenceDiagram
 
 ## The pipeline (`apps/server/src/workflow/`)
 
+```mermaid
+flowchart TB
+  subgraph Documents["Documents: read-only agents"]
+    direction LR
+    I["<b>Plan</b><br/>intake<br/>intent.md"] -- "product owner" --> S["<b>Product design</b><br/>designer<br/>spec.md"]
+    S -- "product owner" --> A["<b>Architecture</b><br/>architect<br/>architecture.md"]
+    A -- "tech lead" --> P["<b>Build plan</b><br/>planner<br/>plan.md"]
+  end
+  subgraph Delivery["Delivery: code on the work item's branch"]
+    direction LR
+    B["<b>Build</b><br/>implementer<br/>code + build.md"] -- "automatic" --> T["<b>Test</b><br/>verify command<br/>+ verifier"]
+    T -- "tech lead" --> R["<b>Review</b><br/>reviewer<br/>review.md + pr.md"]
+    R -- "code owner" --> D(["<b>Done</b><br/>merge or PR"])
+    T -. "fail: auto-rework" .-> B
+    R -. "changes" .-> B
+  end
+  Documents -- "engineer accepts plan.md" --> Delivery
+```
+
+Each arrow label is the gate role that approves the stage before it. Dotted arrows send the work
+back to the implementer: a failed test or a `fail` verdict does so on its own, up to
+`MAX_AUTO_REWORK` times, and requested changes at Test or Review do so too.
+
 `stages.ts` holds the static definition, `STAGE_DEFS`:
 
 | Stage          | Label          | Agent         | Artifact (`intent/<slug>/`)     | Gate role     | Next         |
@@ -150,7 +173,7 @@ stateDiagram-v2
   needs_input --> drafting: human reply (resumes session)
   drafting --> awaiting_approval: draft committed
   drafting --> drafting: build → test, or auto-rework
-  drafting --> failed: run failed / no structured output / restart
+  drafting --> failed: run failed / no structured output / server restart
   failed --> drafting: retry
   awaiting_approval --> drafting: accept → next stage, or request changes
   awaiting_approval --> rejected: reject
@@ -161,21 +184,46 @@ stateDiagram-v2
 
 `stage` and `status` are separate fields on the item. `status` is one of `drafting`,
 `needs_input`, `awaiting_approval`, `done`, `merged`, `rejected` or `failed`. `stage` says where
-the item is in the pipeline.
+the item is in the pipeline. Two actions leave this diagram: **restart** moves any state except
+`merged` back to `drafting`, and **delete** removes the item.
 
-**`restart`** starts an item over from its current stage or an earlier one. It refuses merged
-items and items with a pull request, because the pushed branch would diverge, and it refuses
-while the verification command runs. Otherwise it:
+### Restart from a stage
 
-1. stops the item's active runs, like `delete`, and marks them superseded, so that
-   `onRunFinished` ignores their late result;
-2. resets the worktree to the commit where the stage began and cleans untracked files. That
-   commit is `baseSha` for intent, the latest accept gate of the previous stage, or the latest
-   build commit for test, since build has no gate;
-3. commits an empty restart record by the human;
-4. deletes the artifacts and gates of the discarded stages, and the verifications when test is
-   among them. Runs stay, for history and cost;
-5. resets `buildAttempts` when build is discarded, and starts the stage in a fresh session.
+**`restart`** starts an item over from its current stage or an earlier one. Restarting from
+Architecture, for example:
+
+```mermaid
+gitGraph
+  commit id: "base"
+  branch foundry/slug
+  commit id: "intent.md"
+  commit id: "accept intent"
+  commit id: "spec.md"
+  commit id: "accept spec" type: HIGHLIGHT tag: "Architecture began here"
+  branch discarded
+  commit id: "architecture.md"
+  commit id: "accept architecture"
+  commit id: "plan.md"
+  commit id: "... old head"
+  checkout foundry/slug
+  commit id: "restarted from Architecture"
+  commit id: "architecture.md (new)"
+```
+
+- **Where the branch goes back to**: `baseSha` for Plan, the latest accept of the previous stage
+  otherwise, or the build commit for Test, since Build has no gate. The worktree is reset there
+  and untracked files are cleaned.
+- **What is recorded**: an empty commit by the human with the reason and the old head
+  (`Foundry-Discarded`).
+- **What is deleted**: the artifacts and gates of the stage and every later one, and the
+  verifications when Test is among them. Runs stay, for history and cost, and `buildAttempts`
+  resets when Build is discarded.
+- **Runs in flight** are stopped first, like `delete`, and marked superseded, so
+  `onRunFinished` ignores their late result. The stage then runs in a fresh session.
+- **Refused** for merged items and items with a pull request, because the pushed branch would
+  diverge, and while the verification command runs.
+
+### Delete
 
 **`delete`** removes an item in any state. It first stops the item's active runs and waits up to
 10 s for them to end. It refuses while the verification command runs, because that can't be
@@ -183,46 +231,64 @@ interrupted. Then it removes the worktree and branch, deletes the item's runs (w
 events), documents, gates and verifications, unlinks its follow-ups, and publishes
 `workItemDeleted`. The repository is never deleted.
 
+### Creating a work item (`create`, `repos.ts`)
+
+```mermaid
+flowchart TD
+  R{"repo field"} -- "empty" --> N1["new repository in FOUNDRY_PROJECTS_DIR,<br/>named after the title (-2, -3… if taken)"]
+  R -- "bare name" --> E{"folder exists in<br/>the projects folder?"}
+  E -- "yes" --> X["that existing repository"]
+  E -- "no" --> N2["new repository with that name"]
+  R -- "path: absolute, ~/…,<br/>or relative to the projects folder" --> X
+  N1 --> I["git.initRepo: main + README<br/>(intake is told the project is new)"]
+  N2 --> I
+  I --> W
+  X --> W["worktree .foundry/worktrees/&lt;repo&gt;-&lt;slug&gt;<br/>on branch foundry/&lt;slug&gt;"]
+  W --> S["start the intent stage"]
+```
+
+`create` also records the base branch and commit. If a step fails, it removes the worktree, and
+the repository if it created it.
+
 ### How a stage runs (`service.ts`)
 
-1. **`create`** resolves the target repository with `resolveRepoTarget` (`repos.ts`):
-   - a path (absolute, `~/…`, or relative to the projects folder) → the root of that existing
-     repository;
-   - a bare name → that folder of `FOUNDRY_PROJECTS_DIR` if it exists, otherwise a new repository
-     there;
-   - nothing → a new repository in the projects folder, named after the title (`-2`, `-3`… if
-     taken).
+```mermaid
+flowchart TD
+  ST["startStage<br/>prompt + accepted documents"] --> RUN["agent run<br/>(STAGE_OUTPUT_SCHEMA)"]
+  RUN -- "invalid" --> F["failed"]
+  F -- "retry: fresh session" --> RUN
+  RUN -- "questions" --> Q["needs_input"]
+  Q -- "reply: same session" --> RUN
+  RUN -- "draft" --> G["document committed<br/>awaiting_approval"]
+  G -- "request changes:<br/>same session" --> RUN
+  G -- "accept" --> NX["next stage<br/>(done after review)"]
+  G -- "reject" --> RJ["rejected"]
+```
 
-   A new repository is created by `git.initRepo` on `main`, with a README committed by Foundry,
-   and the intake prompt says the project is new. Then `create` derives a slug, records the base
-   branch and commit, and adds a git worktree at `.foundry/worktrees/<repo>-<slug>` on branch
-   `foundry/<slug>`. If a later step fails, it removes the worktree, and the repository if it
-   created it. Then it starts the `intent` stage.
-
-2. **`startStage`** builds the prompt (`stagePrompt`), the previously accepted documents and, for
-   incidents, the parent's intent, spec and architecture. It starts a run with `STAGE_OUTPUT_SCHEMA`.
-3. **`onRunFinished`** reads the result with `parseStageOutput`:
-   - no valid structured output → the item becomes `failed`, showing the agent's last message;
-   - `status: "questions"` → `needs_input`;
-   - `status: "draft"` → Foundry writes the document, commits it as the agent and sets
-     `awaiting_approval`.
-   - Build is the exception: Foundry commits all worktree changes together with `build.md`, then
-     goes straight to Test.
-4. **Test** (`runTest`) first runs the verification command (`verify.ts`), then the verifier
-   agent. Both a failed command and a `fail` verdict send the work back to the implementer
-   through a resumed session, up to `MAX_AUTO_REWORK` times. After that, a human decides.
-5. **`gate`** records the decision as an empty commit and in the `gates` table:
-   - **accept** moves to the next stage;
-   - **request changes** resumes the same stage's session with the comment, except at test and
-     review, where it sends the work back to the implementer;
-   - **reject** ends the item.
-6. **Done**:
-   - **`merge`** runs `git merge --no-ff` in the main checkout. It only does so when that
-     checkout is on the base branch and clean.
-   - **`pullRequest`** pushes the branch and opens a PR with `gh`, using `pr.md` as the body.
-7. **`incident`** creates a child work item (`parentId`) that starts from the merged code. Its
-   intake prompt includes the parent's documents.
-8. **`recoverInterrupted`** runs at startup and fails any item whose stage was interrupted.
+- **`startStage`** sends the previously accepted documents and, for incidents, the parent's
+  intent, spec and architecture.
+- **`onRunFinished`** reads the answer with `parseStageOutput`. A failed item shows the agent's
+  last message.
+- **Build** has no gate: Foundry commits every worktree change together with `build.md`, then
+  goes straight to Test.
+- **Test** (`runTest`) runs the verification command, then the verifier. A failed command or a
+  `fail` verdict resumes the implementer's session, up to `MAX_AUTO_REWORK` times. After that,
+  a human decides.
+- **`reply`** takes one answer per pending question (`WorkItemReplyRequest.answers`, in order)
+  and/or a free message. `answersPrompt` pairs each question with its answer and tells the agent
+  to decide, and state its assumption, for any left blank.
+- **`gate`** records each decision as an empty commit and in the `gates` table. The request can
+  carry `annotations`, comments on quoted passages of the document. `reviewFeedback` merges
+  them with the general comment into one text, which is recorded as the gate's comment (and in
+  the commit message) and sent to the agent. "changes" and "reject" need a comment or an
+  annotation. At Test and Review, requested changes go to the implementer, not to the stage's
+  own agent.
+- **Done**: **`merge`** runs `git merge --no-ff` in the main checkout, only when it is on the base
+  branch and clean. **`pullRequest`** pushes the branch and opens a PR with `gh`, with `pr.md` as
+  the body.
+- **`incident`** creates a child work item (`parentId`) that starts from the merged code, with
+  the parent's documents in its intake prompt.
+- **`recoverInterrupted`** runs at startup and fails any item whose stage was interrupted.
 
 ### Structured stage output
 
@@ -272,6 +338,17 @@ SQLite at `.foundry/foundry.db` (better-sqlite3, synchronous), with numbered, ap
 | `gates`         | every human decision: stage, version, decision, comment, approver, role, commit                                            |
 | `verifications` | each verification command run: attempt, command, exit code, output tail                                                    |
 
+```mermaid
+erDiagram
+  work_items ||--o{ runs : "work_item_id"
+  work_items ||--o{ artifacts : "cascade"
+  work_items ||--o{ gates : "cascade"
+  work_items ||--o{ verifications : "cascade"
+  work_items |o--o{ work_items : "parent_id (incident)"
+  runs ||--o{ events : "cascade"
+  runs |o--o{ runs : "parent_run_id"
+```
+
 `RunRepo` (db.ts) and `WorkItemStore` (store.ts) are thin repositories over these tables.
 `metrics.ts` computes per-stage cost, agent time, gate wait, first-pass acceptance,
 verification pass rate and cycle time from them.
@@ -292,22 +369,51 @@ verification pass rate and cycle time from them.
 - **Web side**: `useFoundry.ts` keeps live state from these messages and fetches item details on
   demand through `api.ts`.
 
+A gate decision, end to end:
+
+```mermaid
+sequenceDiagram
+  participant UI as Web (api.ts / useFoundry.ts)
+  participant API as app.ts
+  participant WF as WorkflowService
+  participant B as EventBus
+  UI->>API: POST /api/work-items/:id/gate
+  API->>WF: gate(id, decision)
+  WF->>WF: empty commit + gates row, start next stage
+  WF->>B: publish workItem
+  API-->>UI: 200 updated item
+  B-->>UI: WS {type: "workItem"} (every open tab)
+  UI->>API: GET /api/work-items/:id (details, on demand)
+  Note over WF,B: the next stage's run then streams<br/>{type: "run"} and {type: "event"} messages
+```
+
 ## Web UI (`apps/web/src/`)
 
 - **`App.tsx`** switches between views: new work item, work item, new run, run, metrics.
 - **`WorkItemForm.tsx`** takes the request, an optional title and an optional repository. Chips
   and a datalist come from `GET /api/repos`, and a hint repeats the server's rule (new project,
   existing repository, or a new repository with that name).
-- **`WorkItemView.tsx`** has three parts:
+- **`WorkItemView.tsx`** has four parts:
   - the header, with a Delete button that asks for confirmation first;
   - the stepper;
-  - the action panel for the current status (questions, gate, retry, merge or PR, incident);
+  - the action panel for the current status: questions (one answer field each, sent together),
+    gate (with the list of draft comments on the document), retry, merge or PR, incident;
   - the tabs: Document (all versions, with a "Restart from" bar on the current and earlier
     stages), Changes (diff), Activity (live runs), Audit trail (commits and decisions).
 - **`RunView.tsx` / `Timeline.tsx`** render an agent's event stream live. They are used on their
   own for ad-hoc runs and embedded in Activity.
 - **`Markdown.tsx`** is a small, safe Markdown renderer for agent documents. It doesn't render
-  raw HTML.
+  raw HTML. A ` ```mermaid ` block goes to **`MermaidDiagram.tsx`** instead, which loads Mermaid
+  on first use (a separate chunk) and draws the diagram as SVG with `securityLevel: "strict"`.
+  If the diagram doesn't parse, it shows the source and the error. The `architect` must include
+  diagrams (always a component diagram, plus sequence, ER or state diagrams when they apply),
+  and the architecture stage prompt reminds it. The `designer` draws a flowchart for branching
+  user flows.
+- **Review comments**: while a gate is open, `DocumentPanel` makes the latest version of that
+  stage's document selectable. Selecting text shows a "Comment" button. **`reviewNotes.ts`**
+  (`useReviewNotes`) keeps the drafts per item, stage and version in `localStorage`, so a
+  reload keeps them, and clears them once the decision is sent. Commented passages are
+  highlighted with the CSS Custom Highlight API, where the browser has it.
 
 ## Security model
 
@@ -324,6 +430,8 @@ verification pass rate and cycle time from them.
 - Outside worktrees, Foundry writes only one thing: new repositories, created in
   `FOUNDRY_PROJECTS_DIR` and never in a folder that already exists. Delete removes worktrees and
   branches, never a repository.
+- Agent documents are shown without raw HTML. Mermaid diagrams are the only generated markup,
+  drawn in Mermaid's strict mode (sanitized labels, no click handlers or scripts).
 - The guard is a safety net, not a sandbox. Run Foundry on repositories you trust, or in a
   container or VM.
 

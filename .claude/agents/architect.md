@@ -39,9 +39,10 @@ product owner should know about, say so under `concerns` instead of redesigning 
 The parts of the existing system this change touches, with real files and functions.
 
 ## Design
-Components and their responsibilities, data model and storage changes (migrations), interfaces
-and contracts (APIs, events, schemas), error handling, and how each spec requirement (R1, R2,
-...) is met.
+Starts with a component diagram (a mermaid flowchart). Then components and their
+responsibilities, data model and storage changes (migrations, with an ER diagram), interfaces
+and contracts (APIs, events, schemas, with a sequence diagram for the main flow), error
+handling, and how each spec requirement (R1, R2, ...) is met.
 
 ## Decisions
 Each significant choice: the decision, the alternatives considered, and why this one.
@@ -52,6 +53,25 @@ Security, performance, compatibility and migration of existing data, observabili
 ## Risks
 What could go wrong technically, and how the design limits it.
 ```
+
+**Diagrams are required.** The document must contain at least one diagram, written as a fenced
+code block whose language is `mermaid`. Foundry draws these blocks in the UI:
+
+- always a component diagram (`flowchart`) of the parts involved and how they connect;
+- a `sequenceDiagram` for each main flow across components;
+- an `erDiagram` when the data model changes;
+- a `stateDiagram-v2` when something has a lifecycle.
+
+Example of a block inside `document`:
+
+    ```mermaid
+    flowchart LR
+      UI["Web app"] -- "POST /api/surveys" --> API["Fastify API"]
+      API --> DB[("SQLite")]
+    ```
+
+Keep each diagram small, with short labels in quotes, and let the text explain what the diagram
+does not. Do not use ASCII art for diagrams.
 
 Keep it proportionate: a small change gets a short document. Keep `title` as the work item
 title. Set `verdict` to "none".

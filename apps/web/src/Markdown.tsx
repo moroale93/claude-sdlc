@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
+import { MermaidDiagram } from "./MermaidDiagram";
 
 /**
  * Minimal markdown renderer for agent documents: headings, paragraphs, lists, fenced code,
- * tables, quotes, **bold**, `code` and [links](url). It builds React elements only (no raw
- * HTML), so agent output cannot inject markup.
+ * tables, quotes, **bold**, `code`, [links](url) and ```mermaid diagrams. It builds React
+ * elements only (no raw HTML), so agent output cannot inject markup. Diagrams are the one
+ * exception: Mermaid draws them as SVG in its strict, sanitizing mode.
  */
 export function Markdown({ source }: { source: string }) {
   return (
@@ -75,10 +77,15 @@ function renderBlocks(source: string): ReactNode[] {
     const line = lines[i]!;
 
     if (line.startsWith("```")) {
+      const lang = line.slice(3).trim().toLowerCase();
       const body: string[] = [];
       i++;
       while (i < lines.length && !lines[i]!.startsWith("```")) body.push(lines[i++]!);
       i++;
+      if (lang === "mermaid") {
+        blocks.push(<MermaidDiagram key={key++} source={body.join("\n")} />);
+        continue;
+      }
       blocks.push(
         <pre
           key={key++}

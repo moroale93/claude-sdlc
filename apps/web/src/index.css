@@ -14,3 +14,8 @@ body,
 body {
   @apply bg-zinc-50 text-zinc-900 antialiased;
 }
+
+/* Passages the reviewer commented on (CSS Custom Highlight API). */
+::highlight(review-note) {
+  background-color: rgb(253 230 138);
+}

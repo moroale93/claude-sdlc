@@ -230,6 +230,7 @@ export function stagePrompt(stage: AgentStage, ctx: PromptContext): string {
         `Work item "${item.slug}": ${dir}/intent.md and the product design ${dir}/spec.md are`,
         "accepted. Read both, then study the code and write the technical design that implements",
         `the spec. It will be committed as ${dir}/architecture.md. Do not modify any file.`,
+        "Include the diagrams your instructions require, as ```mermaid blocks.",
       ].join("\n");
     case "plan":
       return [
@@ -284,6 +285,61 @@ export function stagePrompt(stage: AgentStage, ctx: PromptContext): string {
 }
 
 /** Prompt that resumes the stage's session with the reviewer's requested changes. */
+/**
+ * The human's reply to the agent's questions: each question with its answer, in order. A
+ * question left blank is left to the agent, which must state the assumption it makes.
+ */
+export function answersPrompt(questions: string[], answers: string[], message?: string): string {
+  const note = message?.trim();
+  if (answers.length === 0) return note ?? "";
+  const lines = questions.map((q, i) => {
+    const answer = answers[i]?.trim();
+    return [
+      `${i + 1}. ${q}`,
+      answer
+        ? answer
+            .split("\n")
+            .map((l) => `   ${l}`)
+            .join("\n")
+        : "   (No answer: use your judgment and state the assumption in the document.)",
+    ].join("\n");
+  });
+  return [
+    "Answers to your questions:",
+    "",
+    lines.join("\n\n"),
+    ...(note ? ["", "Also:", note] : []),
+  ].join("\n");
+}
+
+/**
+ * A gate decision's feedback: the general comment, then each comment on a quoted passage of the
+ * document. It is recorded with the decision and sent to the agent. Null when there is none.
+ */
+export function reviewFeedback(
+  comment: string | undefined,
+  annotations: readonly { quote: string; comment: string }[] = [],
+): string | null {
+  const general = comment?.trim();
+  const notes = annotations.map((a, i) =>
+    [
+      `${i + 1}. On:`,
+      ...a.quote
+        .trim()
+        .split("\n")
+        .map((l) => `   > ${l}`),
+      `   ${a.comment.trim()}`,
+    ].join("\n"),
+  );
+  const parts = [
+    ...(general ? [general] : []),
+    ...(notes.length
+      ? [["Comments on specific passages:", "", notes.join("\n\n")].join("\n")]
+      : []),
+  ];
+  return parts.length ? parts.join("\n\n") : null;
+}
+
 export function changesPrompt(def: StageDef, version: number, comment: string): string {
   return [
     `The ${def.role ?? "reviewer"} reviewed draft v${version} of ${def.file} and requested changes:`,

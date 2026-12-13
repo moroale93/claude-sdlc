@@ -14,6 +14,7 @@ import {
   type WorkItem,
   type WorkItemDetail,
   type WorkItemDiff,
+  type WorkItemReplyRequest,
 } from "@foundry/shared";
 import type { EventBus } from "../bus.js";
 import type { RunRepo } from "../db.js";
@@ -26,6 +27,7 @@ import {
   type RunManager,
 } from "../runner/runManager.js";
 import {
+  answersPrompt,
   artifactPath,
   changesPrompt,
   deriveTitle,
@@ -34,6 +36,7 @@ import {
   MAX_AUTO_REWORK,
   parseStageOutput,
   pullRequestBody,
+  reviewFeedback,
   reworkPrompt,
   slugify,
   STAGE_DEFS,
@@ -312,15 +315,30 @@ export class WorkflowService {
   }
 
   /** Answer the agent's questions: resumes the same session. */
-  async reply(id: string, message: string): Promise<WorkItem> {
+  /**
+   * Answers the agent's questions and resumes its session. `answers` pairs with the pending
+   * questions by position; a plain string is a free-form reply.
+   */
+  async reply(id: string, input: string | WorkItemReplyRequest): Promise<WorkItem> {
     return this.exclusive(id, async () => {
       const item = this.require(id);
       if (item.status !== "needs_input") {
         throw new ConflictError(`Work item is ${item.status}, not waiting for input`);
       }
+      const req = typeof input === "string" ? { message: input } : input;
+      const answers = req.answers ?? [];
+      if (answers.length > 0 && answers.length !== item.pendingQuestions.length) {
+        throw new BadRequestError(
+          `Expected ${item.pendingQuestions.length} answers, one per question, got ${answers.length}`,
+        );
+      }
+      if (![...answers, req.message ?? ""].some((s) => s.trim())) {
+        throw new BadRequestError("Answer at least one question");
+      }
+      const prompt = answersPrompt(item.pendingQuestions, answers, req.message);
       const def = this.requireDef(item);
       this.update(item.id, { status: "drafting", pendingQuestions: [], error: null });
-      this.continueSession(item, def, message);
+      this.continueSession(item, def, prompt);
       return this.publish(item.id);
     });
   }
@@ -335,7 +353,8 @@ export class WorkflowService {
       if (!def.role) throw new ConflictError(`Stage ${def.stage} has no gate`);
       const artifact = this.deps.store.latestArtifact(item.id, def.stage);
       if (!artifact) throw new ConflictError("No draft to decide on");
-      const comment = req.comment?.trim() || null;
+      // The general comment and the comments on passages are recorded and sent as one text.
+      const comment = reviewFeedback(req.comment, req.annotations);
       if (req.decision !== "accept" && !comment) {
         throw new BadRequestError("A comment is required to request changes or reject");
       }

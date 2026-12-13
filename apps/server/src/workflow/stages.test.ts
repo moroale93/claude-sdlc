@@ -58,4 +58,12 @@ describe("slugs, titles and prompts", () => {
     expect(prompt).toContain("git diff abc123 HEAD -- . ':(exclude)intent'");
     expect(prompt).toContain("REVIEW.md");
   });
+
+  it("asks the architect for mermaid diagrams", () => {
+    const prompt = stagePrompt("architecture", {
+      titleGiven: true,
+      item: { slug: "s", baseSha: "abc123" } as never,
+    });
+    expect(prompt).toContain("```mermaid");
+  });
 });

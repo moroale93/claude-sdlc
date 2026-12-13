@@ -25,6 +25,7 @@ import {
   STAGES,
   STATUS_STYLE,
 } from "./format";
+import { useReviewNotes, type ReviewNotes } from "./reviewNotes";
 import { isActive, RunView, useNow } from "./RunView";
 import { AuditPanel, DiffPanel, DocumentPanel, VerdictBadge } from "./WorkItemPanels";
 
@@ -117,20 +118,25 @@ function ActionPanel({
   activeRun,
   onShowActivity,
   onSelectItem,
+  review,
 }: {
   item: WorkItem;
   detail: WorkItemDetail | null;
   activeRun: Run | undefined;
   onShowActivity: () => void;
   onSelectItem: (id: string) => void;
+  /** Draft comments on the document under review, while its gate is open. */
+  review: ReviewNotes | null;
 }) {
   const [comment, setComment] = useState("");
+  const [answers, setAnswers] = useState<string[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const now = useNow(item.status === "drafting" || item.status === "awaiting_approval");
 
   useEffect(() => {
     setComment("");
+    setAnswers([]);
     setError(null);
   }, [item.id, item.stage, item.status]);
 
@@ -148,6 +154,7 @@ function ActionPanel({
   };
 
   const role = GATE_ROLE[item.stage];
+  const notes = review?.notes ?? [];
   const latest = detail?.artifacts.filter((a) => a.stage === item.stage).at(-1);
   const lastVerification = detail?.verifications.at(-1);
   const box = "rounded-lg border p-4";
@@ -198,28 +205,58 @@ function ActionPanel({
           <div className="mb-2 text-sm font-semibold text-violet-900">
             The {STAGE_AGENT[item.stage]} agent needs your input
           </div>
-          <ol className="mb-3 list-decimal space-y-1 pl-5 text-sm text-violet-950">
-            {item.pendingQuestions.map((q) => (
-              <li key={q}>{q}</li>
+          <ol className="space-y-3">
+            {item.pendingQuestions.map((q, i) => (
+              <li key={`${i}:${q}`}>
+                <label
+                  htmlFor={`answer-${i}`}
+                  className="mb-1 block text-sm font-medium text-violet-950"
+                >
+                  {i + 1}. {q}
+                </label>
+                <textarea
+                  id={`answer-${i}`}
+                  value={answers[i] ?? ""}
+                  onChange={(e) =>
+                    setAnswers((prev) => {
+                      const next = [...prev];
+                      next[i] = e.target.value;
+                      return next;
+                    })
+                  }
+                  rows={2}
+                  placeholder="Your answer (leave empty to let the agent decide)"
+                  className={textarea}
+                />
+              </li>
             ))}
           </ol>
-          <textarea
-            value={comment}
-            onChange={(e) => setComment(e.target.value)}
-            rows={4}
-            placeholder="Answer the questions; the agent continues the same session."
-            className={textarea}
-          />
-          <div className="mt-2">
-            <button
-              type="button"
-              disabled={!comment.trim() || busy !== null}
-              onClick={() => void act("reply", () => api.reply(item.id, comment.trim()))}
-              className={`${btn} bg-violet-700 text-white hover:bg-violet-800`}
-            >
-              {busy === "reply" ? "Sending…" : "Send answers"}
-            </button>
-          </div>
+          {(() => {
+            const filled = item.pendingQuestions.filter((_, i) => answers[i]?.trim()).length;
+            return (
+              <div className="mt-3 flex items-center gap-3">
+                <button
+                  type="button"
+                  disabled={filled === 0 || busy !== null}
+                  onClick={() =>
+                    void act("reply", async () => {
+                      await api.reply(item.id, {
+                        answers: item.pendingQuestions.map((_, i) => answers[i]?.trim() ?? ""),
+                      });
+                      setAnswers([]);
+                    })
+                  }
+                  className={`${btn} bg-violet-700 text-white hover:bg-violet-800`}
+                >
+                  {busy === "reply" ? "Sending…" : "Send all answers"}
+                </button>
+                <span className="text-xs text-violet-800">
+                  {filled} of {item.pendingQuestions.length} answered · the agent continues the same
+                  session
+                </span>
+              </div>
+            );
+          })()}
         </div>
       );
       break;
@@ -254,10 +291,53 @@ function ActionPanel({
             value={comment}
             onChange={(e) => setComment(e.target.value)}
             rows={3}
-            placeholder="Comment (required to request changes or reject; recorded in the commit)"
+            placeholder={
+              notes.length
+                ? "Overall comment (optional: your comments on the document are sent too)"
+                : "Comment (required to request changes or reject; recorded in the commit)"
+            }
             className={`${textarea} mt-3`}
           />
-          <div className="mt-2 flex flex-wrap gap-2">
+          {review && (
+            <div className="mt-3">
+              <div className="mb-1 text-xs font-semibold text-amber-950">
+                Comments on the document ({notes.length})
+              </div>
+              {notes.length === 0 ? (
+                <p className="text-xs text-amber-800">
+                  Select text in the document below to comment on a specific passage.
+                </p>
+              ) : (
+                <ol className="space-y-2">
+                  {notes.map((n, i) => (
+                    <li
+                      key={n.id}
+                      className="flex gap-2 rounded-md border border-amber-200 bg-white p-2 text-sm"
+                    >
+                      <span className="shrink-0 text-xs font-semibold text-amber-800">
+                        {i + 1}.
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <blockquote className="line-clamp-2 border-l-2 border-amber-300 pl-2 text-xs text-zinc-600">
+                          {n.quote}
+                        </blockquote>
+                        <p className="mt-1 whitespace-pre-wrap text-zinc-900">{n.comment}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => review.remove(n.id)}
+                        className="shrink-0 self-start text-xs text-zinc-500 hover:text-rose-700"
+                        aria-label={`Remove comment ${i + 1}`}
+                      >
+                        Remove
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
             {(
               [
                 [
@@ -280,11 +360,20 @@ function ActionPanel({
               <button
                 key={decision}
                 type="button"
-                disabled={busy !== null || (decision !== "accept" && !comment.trim())}
+                disabled={
+                  busy !== null || (decision !== "accept" && !comment.trim() && !notes.length)
+                }
                 onClick={() =>
-                  void act(decision, () =>
-                    api.gate(item.id, { decision, comment: comment.trim() || undefined }),
-                  )
+                  void act(decision, async () => {
+                    await api.gate(item.id, {
+                      decision,
+                      comment: comment.trim() || undefined,
+                      annotations: notes.length
+                        ? notes.map(({ quote, comment }) => ({ quote, comment }))
+                        : undefined,
+                    });
+                    review?.clear();
+                  })
                 }
                 className={`${btn} ${cls}`}
               >
@@ -626,6 +715,16 @@ export function WorkItemView({
   }, [item.stage]);
   useEffect(() => setTab("document"), [item.id]);
 
+  // Draft comments belong to the latest version of the document whose gate is open.
+  const underReview =
+    item.status === "awaiting_approval"
+      ? detail?.artifacts.filter((a) => a.stage === item.stage).at(-1)
+      : undefined;
+  const review = useReviewNotes(
+    underReview ? `${item.id}:${underReview.stage}:v${underReview.version}` : null,
+  );
+  const gateReview = underReview ? review : null;
+
   const totalCost = itemRuns.reduce((sum, r) => sum + (r.costUsd ?? 0), 0);
   const parent = detail?.item.parentId;
 
@@ -694,6 +793,7 @@ export function WorkItemView({
           activeRun={activeRun}
           onShowActivity={() => setTab("activity")}
           onSelectItem={onSelectItem}
+          review={gateReview}
         />
         {error && <p className="text-sm text-rose-700">{error}</p>}
         <nav className="-mb-4 flex gap-1">
@@ -727,7 +827,11 @@ export function WorkItemView({
         ) : tab === "document" ? (
           <>
             <RestartBar item={item} stage={docStage} />
-            <DocumentPanel detail={detail} stage={docStage} />
+            <DocumentPanel
+              detail={detail}
+              stage={docStage}
+              review={docStage === item.stage ? gateReview : null}
+            />
           </>
         ) : tab === "changes" ? (
           <DiffPanel itemId={item.id} refreshKey={item.updatedAt} />

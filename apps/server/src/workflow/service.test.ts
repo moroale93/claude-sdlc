@@ -343,6 +343,65 @@ describe("WorkflowService", () => {
     });
   });
 
+  it("answers each question separately and sends them to the agent in one reply", async () => {
+    setup({
+      ...happyScripts,
+      intake: (_p, n) =>
+        n === 1
+          ? { status: "questions", questions: ["Who uses it?", "How many?", "Deadline?"] }
+          : { document: "# Intent" },
+    });
+    const created = await act(() => workflow.create({ idea: "x", repo: repoDir }));
+    await expect(workflow.reply(created.id, { answers: ["Admins"] })).rejects.toThrow(/3 answers/);
+    await expect(workflow.reply(created.id, { answers: [" ", "", ""] })).rejects.toThrow(
+      /at least one/,
+    );
+    expect(item(created.id).status).toBe("needs_input");
+
+    await act(() =>
+      workflow.reply(created.id, { answers: ["Admins", "", "End of\nMarch"], message: "Thanks" }),
+    );
+    const prompt = executor.calls.at(-1)?.prompt ?? "";
+    expect(executor.calls.at(-1)?.resume).toBe("session-intake-1");
+    expect(prompt).toContain("1. Who uses it?\n   Admins");
+    expect(prompt).toContain("2. How many?\n   (No answer: use your judgment");
+    expect(prompt).toContain("3. Deadline?\n   End of\n   March");
+    expect(prompt).toContain("Also:\nThanks");
+    expect(item(created.id)).toMatchObject({ status: "awaiting_approval", pendingQuestions: [] });
+  });
+
+  it("comments on passages of the document go to the agent and into the gate record", async () => {
+    setup(happyScripts);
+    const created = await act(() => workflow.create({ idea: "x", repo: repoDir }));
+    await act(() => workflow.reply(created.id, "ok"));
+
+    await act(() =>
+      workflow.gate(created.id, {
+        decision: "changes",
+        annotations: [
+          { quote: "No feature.", comment: "Say who is blocked by it" },
+          { quote: "Problem", comment: "Rename to Context" },
+        ],
+      }),
+    );
+    const prompt = executor.calls.filter((c) => c.agent.name === "intake").at(-1)?.prompt ?? "";
+    expect(prompt).toContain("Comments on specific passages:");
+    expect(prompt).toContain("1. On:\n   > No feature.\n   Say who is blocked by it");
+    expect(prompt).toContain("2. On:\n   > Problem\n   Rename to Context");
+
+    const [gate] = workflow.detail(created.id).gates;
+    expect(gate).toMatchObject({ decision: "changes" });
+    expect(gate?.comment).toContain("> No feature.");
+    const message = gitOut(
+      item(created.id).worktreePath,
+      "log",
+      "--format=%B",
+      "-1",
+      gate!.commitSha,
+    );
+    expect(message).toContain("Say who is blocked by it");
+  });
+
   it("reject closes the item; gates refuse when none is open", async () => {
     setup(happyScripts);
     const created = await act(() => workflow.create({ idea: "x", repo: repoDir }));

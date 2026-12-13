@@ -7,6 +7,7 @@ import {
   IncidentRequest,
   ReplyRequest,
   RestartRequest,
+  WorkItemReplyRequest,
 } from "@foundry/shared";
 import Fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -124,7 +125,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   );
 
   app.post<IdParams>("/api/work-items/:id/reply", async (req) =>
-    deps.workflow.reply(req.params.id, ReplyRequest.parse(req.body).message),
+    deps.workflow.reply(req.params.id, WorkItemReplyRequest.parse(req.body)),
   );
 
   app.post<IdParams>("/api/work-items/:id/restart", async (req) =>

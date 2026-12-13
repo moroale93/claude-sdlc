@@ -50,4 +50,8 @@ Given/when/then checks a verifier can run or inspect, covering every requirement
 What this change deliberately does not do, and product questions left for later.
 ```
 
+When a flow has branches or several screens, draw it as a fenced ```mermaid flowchart in User
+experience (screens or states as nodes, user actions as arrows); Foundry draws it. Keep it small
+and leave technical components to the architect.
+
 Keep `title` as the work item title. Set `verdict` to "none".

@@ -79,6 +79,20 @@ export type Run = z.infer<typeof Run>;
 export const ReplyRequest = z.object({ message: z.string().min(1).max(20_000) });
 export type ReplyRequest = z.infer<typeof ReplyRequest>;
 
+/**
+ * Reply to a work item's questions: one answer per pending question, in order (an empty answer
+ * leaves that question to the agent's judgment), and/or a free message.
+ */
+export const WorkItemReplyRequest = z
+  .object({
+    answers: z.array(z.string().max(20_000)).max(50).optional(),
+    message: z.string().max(20_000).optional(),
+  })
+  .refine((r) => [...(r.answers ?? []), r.message ?? ""].some((s) => s.trim()), {
+    message: "Answer at least one question",
+  });
+export type WorkItemReplyRequest = z.infer<typeof WorkItemReplyRequest>;
+
 // ─── Work items ───────────────────────────────────────────────────────────────
 
 /**
@@ -187,10 +201,22 @@ export type Artifact = z.infer<typeof Artifact>;
 export const GateDecisionKind = z.enum(["accept", "changes", "reject"]);
 export type GateDecisionKind = z.infer<typeof GateDecisionKind>;
 
+/** A reviewer's comment on a passage of the document under review. */
+export const ReviewAnnotation = z.object({
+  /** The selected text, as shown in the UI. */
+  quote: z.string().trim().min(1).max(2_000),
+  comment: z.string().trim().min(1).max(5_000),
+});
+export type ReviewAnnotation = z.infer<typeof ReviewAnnotation>;
+
 export const GateRequest = z.object({
   decision: GateDecisionKind,
-  /** Required for "changes" and "reject": it is sent to the agent / recorded as the reason. */
+  /**
+   * "changes" and "reject" need a comment or at least one annotation: they are sent to the
+   * agent and recorded as the reason.
+   */
   comment: z.string().max(20_000).optional(),
+  annotations: z.array(ReviewAnnotation).max(100).optional(),
 });
 export type GateRequest = z.infer<typeof GateRequest>;
 

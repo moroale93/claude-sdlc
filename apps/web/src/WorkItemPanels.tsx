@@ -1,6 +1,7 @@
 import type { Artifact, Stage, WorkItemDetail, WorkItemDiff } from "@foundry/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
+import type { ReviewNotes } from "./reviewNotes";
 import {
   errorText,
   formatDuration,
@@ -28,11 +29,22 @@ export function VerdictBadge({ verdict }: { verdict: Artifact["verdict"] }) {
 }
 
 /** The committed documents of the work item, one stage at a time, every version kept. */
-export function DocumentPanel({ detail, stage }: { detail: WorkItemDetail; stage: Stage }) {
+export function DocumentPanel({
+  detail,
+  stage,
+  review,
+}: {
+  detail: WorkItemDetail;
+  stage: Stage;
+  /** Draft comments for the document under review; set while its gate is open. */
+  review?: ReviewNotes | null;
+}) {
   const versions = detail.artifacts.filter((a) => a.stage === stage);
   const [version, setVersion] = useState<number | null>(null);
   useEffect(() => setVersion(null), [stage]);
   const shown = versions.find((a) => a.version === version) ?? versions.at(-1);
+  // Only the latest version is under review.
+  const commentable = review != null && shown != null && shown === versions.at(-1);
   const docStages = STAGES.filter((s) => detail.artifacts.some((a) => a.stage === s.stage));
 
   if (!shown) {
@@ -69,9 +81,180 @@ export function DocumentPanel({ detail, stage }: { detail: WorkItemDetail; stage
           </span>
         )}
       </div>
-      <article className="rounded-lg bg-white p-6 shadow-sm ring-1 ring-zinc-200">
-        <Markdown source={shown.content} />
+      {commentable ? (
+        <>
+          <p className="mb-2 text-xs text-amber-800">
+            Select text to comment on it. Comments go with your decision in the gate above
+            {review.notes.length > 0 &&
+              ` (${review.notes.length} comment${review.notes.length > 1 ? "s" : ""} so far)`}
+            .
+          </p>
+          <CommentableArticle review={review}>
+            <Markdown source={shown.content} />
+          </CommentableArticle>
+        </>
+      ) : (
+        <article className="rounded-lg bg-white p-6 shadow-sm ring-1 ring-zinc-200">
+          <Markdown source={shown.content} />
+        </article>
+      )}
+    </div>
+  );
+}
+
+const HIGHLIGHT = "review-note";
+
+/** A range over the first line of `quote`, when it sits in one text node of `root`. */
+function findText(root: Node, quote: string): Range | null {
+  const needle = quote.split("\n")[0]!.trim();
+  if (!needle) return null;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const at = (node as Text).data.indexOf(needle);
+    if (at >= 0) {
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + needle.length);
+      return range;
+    }
+  }
+  return null;
+}
+
+interface PendingComment {
+  quote: string;
+  range: Range;
+  top: number;
+  left: number;
+  editing: boolean;
+}
+
+/**
+ * The document under review. Selecting text offers a "Comment" button; the comment is kept as a
+ * draft (see reviewNotes.ts) and the commented passages are highlighted.
+ */
+function CommentableArticle({ review, children }: { review: ReviewNotes; children: ReactNode }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const articleRef = useRef<HTMLElement>(null);
+  const ranges = useRef(new Map<string, Range>());
+  const [pending, setPending] = useState<PendingComment | null>(null);
+  const [draft, setDraft] = useState("");
+
+  // Highlight commented passages (CSS Custom Highlight API, where the browser has it).
+  useEffect(() => {
+    const root = articleRef.current;
+    if (!root || typeof Highlight === "undefined" || !("highlights" in CSS)) return;
+    const found: Range[] = [];
+    for (const note of review.notes) {
+      let range = ranges.current.get(note.id);
+      if (!range || !root.contains(range.commonAncestorContainer)) {
+        range = findText(root, note.quote) ?? undefined;
+        if (range) ranges.current.set(note.id, range);
+      }
+      if (range) found.push(range);
+    }
+    CSS.highlights.set(HIGHLIGHT, new Highlight(...found));
+    return () => {
+      CSS.highlights.delete(HIGHLIGHT);
+    };
+  }, [review.notes]);
+
+  const onSelect = () => {
+    const selection = window.getSelection();
+    const root = articleRef.current;
+    const wrap = wrapRef.current;
+    if (!selection || selection.isCollapsed || !selection.rangeCount || !root || !wrap) return;
+    const range = selection.getRangeAt(0);
+    if (!root.contains(range.commonAncestorContainer)) return;
+    const quote = selection.toString().trim();
+    if (!quote) return;
+    const rect = range.getBoundingClientRect();
+    const box = wrap.getBoundingClientRect();
+    setDraft("");
+    setPending({
+      quote,
+      range: range.cloneRange(),
+      top: rect.bottom - box.top + 6,
+      left: Math.max(0, Math.min(rect.left - box.left, box.width - 320)),
+      editing: false,
+    });
+  };
+
+  const cancel = () => {
+    setPending(null);
+    setDraft("");
+  };
+  const save = () => {
+    if (!pending || !draft.trim()) return;
+    const id = review.add(pending.quote, draft);
+    ranges.current.set(id, pending.range);
+    window.getSelection()?.removeAllRanges();
+    cancel();
+  };
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <article
+        ref={articleRef}
+        onMouseDown={() => {
+          if (!pending?.editing) setPending(null);
+        }}
+        onMouseUp={onSelect}
+        onKeyUp={onSelect}
+        className="rounded-lg bg-white p-6 shadow-sm ring-1 ring-amber-200"
+      >
+        {children}
       </article>
+      {pending && (
+        <div className="absolute z-10 w-80" style={{ top: pending.top, left: pending.left }}>
+          {pending.editing ? (
+            <div className="rounded-lg border border-zinc-200 bg-white p-3 shadow-lg">
+              <blockquote className="mb-2 line-clamp-3 border-l-2 border-amber-300 pl-2 text-xs text-zinc-600">
+                {pending.quote}
+              </blockquote>
+              <textarea
+                autoFocus
+                rows={3}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") cancel();
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) save();
+                }}
+                placeholder="Your comment on this passage"
+                className="w-full resize-y rounded-md border border-zinc-300 px-2 py-1.5 text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900"
+              />
+              <div className="mt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={cancel}
+                  className="rounded-md px-2.5 py-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={save}
+                  disabled={!draft.trim()}
+                  className="rounded-md bg-zinc-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-zinc-700 disabled:opacity-40"
+                >
+                  Add comment
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              // Keep the selection while clicking.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setPending({ ...pending, editing: true })}
+              className="rounded-md bg-zinc-900 px-2.5 py-1 text-xs font-medium text-white shadow-lg hover:bg-zinc-700"
+            >
+              Comment
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
