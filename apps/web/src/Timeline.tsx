@@ -34,8 +34,8 @@ function StructuredSummary({ output }: { output: unknown }) {
     document?: string;
   };
   return (
-    <div className="space-y-1 text-sm text-zinc-800">
-      <div className="text-xs text-zinc-600">
+    <div className="space-y-1 text-sm text-slate-800">
+      <div className="text-xs text-slate-600">
         Returned <b>{o.status ?? "output"}</b>
         {o.verdict && o.verdict !== "none" && (
           <>
@@ -58,7 +58,7 @@ function StructuredSummary({ output }: { output: unknown }) {
 
 function SubagentTag({ parent }: { parent: string | null }) {
   return parent ? (
-    <span className="mr-2 rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-medium text-violet-700">
+    <span className="mr-2 rounded-md bg-fuchsia-50 px-1.5 py-0.5 text-[10px] font-semibold text-fuchsia-700 ring-1 ring-fuchsia-200">
       subagent
     </span>
   ) : null;
@@ -81,29 +81,29 @@ function ToolCard({
     ok: "text-emerald-600",
     error: "text-rose-600",
     pending: "text-sky-600 animate-pulse",
-    none: "text-zinc-400",
+    none: "text-slate-400",
   }[state];
 
   return (
-    <details className="group rounded-md border border-zinc-200 bg-white">
-      <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm select-none">
+    <details className="group rounded-lg bg-white ring-1 ring-slate-200 transition open:shadow-card">
+      <summary className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm select-none hover:bg-slate-50">
         <span className={`w-3 text-center font-bold ${iconStyle}`}>{icon}</span>
         <SubagentTag parent={use.parentToolUseId} />
-        <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-xs font-semibold text-zinc-700">
+        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-xs font-semibold text-slate-700">
           {use.name}
         </span>
-        <span className="truncate font-mono text-xs text-zinc-500">
+        <span className="truncate font-mono text-xs text-slate-500">
           {summarizeToolInput(use.name, use.input, cwd)}
         </span>
       </summary>
-      <div className="space-y-2 border-t border-zinc-100 p-3">
-        <pre className="max-h-64 overflow-auto rounded bg-zinc-50 p-2 font-mono text-xs text-zinc-700">
+      <div className="space-y-2 border-t border-slate-100 p-3">
+        <pre className="max-h-64 overflow-auto rounded-lg bg-slate-50 p-2.5 font-mono text-xs text-slate-700">
           {JSON.stringify(use.input, null, 2)}
         </pre>
         {result && (
           <pre
-            className={`max-h-96 overflow-auto rounded p-2 font-mono text-xs whitespace-pre-wrap ${
-              result.isError ? "bg-rose-50 text-rose-800" : "bg-zinc-900 text-zinc-100"
+            className={`max-h-96 overflow-auto rounded-lg p-2.5 font-mono text-xs whitespace-pre-wrap ${
+              result.isError ? "bg-rose-50 text-rose-800" : "bg-slate-900 text-slate-100"
             }`}
           >
             {result.content || "(no output)"}
@@ -118,32 +118,32 @@ function EventRow({ event }: { event: AgentEvent }) {
   switch (event.kind) {
     case "init":
       return (
-        <p className="text-xs text-zinc-400">
+        <p className="text-xs text-slate-400">
           Session started · <span className="font-mono">{event.model}</span> · {event.tools.length}{" "}
           tools
         </p>
       );
     case "text":
       return (
-        <div className="rounded-md bg-white px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap text-zinc-800 shadow-sm ring-1 ring-zinc-200">
+        <div className="card px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap text-slate-800">
           <SubagentTag parent={event.parentToolUseId} />
           {event.text}
         </div>
       );
     case "permission_denied":
       return (
-        <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 ring-1 ring-amber-200">
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 ring-1 ring-amber-200">
           Blocked by the guard: <b className="font-mono">{event.tool}</b> — {event.reason}
         </p>
       );
     case "result":
       return (
         <div
-          className={`rounded-md px-4 py-3 ring-1 ${
+          className={`rounded-xl px-4 py-3 ring-1 ${
             event.isError ? "bg-rose-50 ring-rose-200" : "bg-emerald-50 ring-emerald-200"
           }`}
         >
-          <div className="mb-1 flex flex-wrap gap-x-4 text-xs font-medium text-zinc-600">
+          <div className="mb-1 flex flex-wrap gap-x-4 text-xs font-medium text-slate-600">
             <span>{event.isError ? `Ended with an error (${event.subtype})` : "Final result"}</span>
             <span>{formatCost(event.costUsd)}</span>
             <span>{event.numTurns} turns</span>
@@ -152,11 +152,10 @@ function EventRow({ event }: { event: AgentEvent }) {
               {formatTokens(event.inputTokens)} in / {formatTokens(event.outputTokens)} out
             </span>
           </div>
-          {!event.text && event.structuredOutput != null && (
-            <StructuredSummary output={event.structuredOutput} />
-          )}
-          {event.text && (
-            <div className="text-sm leading-relaxed whitespace-pre-wrap text-zinc-800">
+          {/* Stage agents answer in JSON: a summary reads better than the raw text. */}
+          {event.structuredOutput != null && <StructuredSummary output={event.structuredOutput} />}
+          {event.text && event.structuredOutput == null && (
+            <div className="text-sm leading-relaxed whitespace-pre-wrap text-slate-800">
               {event.text}
             </div>
           )}
@@ -169,7 +168,7 @@ function EventRow({ event }: { event: AgentEvent }) {
       );
     case "error":
       return (
-        <pre className="rounded-md bg-rose-50 px-3 py-2 font-mono text-xs whitespace-pre-wrap text-rose-700 ring-1 ring-rose-200">
+        <pre className="rounded-lg bg-rose-50 px-3 py-2 font-mono text-xs whitespace-pre-wrap text-rose-700 ring-1 ring-rose-200">
           {event.message}
         </pre>
       );
@@ -190,7 +189,7 @@ export function Timeline({
 }) {
   if (events.length === 0) {
     return (
-      <p className="text-sm text-zinc-400">
+      <p className="text-sm text-slate-400">
         {active ? "Waiting for the agent to start…" : "No events recorded."}
       </p>
     );

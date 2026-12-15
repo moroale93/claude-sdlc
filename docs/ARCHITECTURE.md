@@ -136,14 +136,16 @@ flowchart TB
     T -- "tech lead" --> R["<b>Review</b><br/>reviewer<br/>review.md + pr.md"]
     R -- "code owner" --> D(["<b>Done</b><br/>merge or PR"])
     T -. "fail: auto-rework" .-> B
-    R -. "changes" .-> B
+    R -. "fail: auto-rework, or changes" .-> B
   end
   Documents -- "engineer accepts plan.md" --> Delivery
 ```
 
 Each arrow label is the gate role that approves the stage before it. Dotted arrows send the work
-back to the implementer: a failed test or a `fail` verdict does so on its own, up to
-`MAX_AUTO_REWORK` times, and requested changes at Test or Review do so too.
+back to the implementer: a failed verification command, or a `fail` verdict from the verifier or
+the reviewer, does so on its own, up to `MAX_AUTO_REWORK` times (one budget for both stages), and
+sending back at the Test or Review gate does so too. The reworked build then goes through Test
+and Review again.
 
 `stages.ts` holds the static definition, `STAGE_DEFS`:
 
@@ -274,6 +276,8 @@ flowchart TD
 - **Test** (`runTest`) runs the verification command, then the verifier. A failed command or a
   `fail` verdict resumes the implementer's session, up to `MAX_AUTO_REWORK` times. After that,
   a human decides.
+- **Review**: a `fail` verdict from the reviewer also resumes the implementer with the review,
+  sharing the same budget (`buildAttempts`); the new build goes through Test and Review again.
 - **`reply`** takes one answer per pending question (`WorkItemReplyRequest.answers`, in order)
   and/or a free message. `answersPrompt` pairs each question with its answer and tells the agent
   to decide, and state its assumption, for any left blank.
@@ -281,8 +285,9 @@ flowchart TD
   carry `annotations`, comments on quoted passages of the document. `reviewFeedback` merges
   them with the general comment into one text, which is recorded as the gate's comment (and in
   the commit message) and sent to the agent. "changes" and "reject" need a comment or an
-  annotation. At Test and Review, requested changes go to the implementer, not to the stage's
-  own agent.
+  annotation, except "changes" at Test or Review on a `fail` report: the report's findings
+  (`withFindings`) are what the implementer gets. At Test and Review, requested changes go to
+  the implementer, not to the stage's own agent.
 - **Done**: **`merge`** runs `git merge --no-ff` in the main checkout, only when it is on the base
   branch and clean. **`pullRequest`** pushes the branch and opens a PR with `gh`, with `pr.md` as
   the body.
@@ -389,7 +394,11 @@ sequenceDiagram
 
 ## Web UI (`apps/web/src/`)
 
-- **`App.tsx`** switches between views: new work item, work item, new run, run, metrics.
+- **`App.tsx`** switches between views: new work item, work item, new run, run, metrics. A dark
+  sidebar holds the navigation, the work items, the ad-hoc runs and the connection status.
+- **`index.css`** holds the theme (a `brand` indigo on slate neutrals) and the shared component
+  classes (`card`, `btn-*`, `field`, `pill`, `callout`, `eyebrow`); status colors live in
+  `format.ts`.
 - **`WorkItemForm.tsx`** takes the request, an optional title and an optional repository. Chips
   and a datalist come from `GET /api/repos`, and a hint repeats the server's rule (new project,
   existing repository, or a new repository with that name).

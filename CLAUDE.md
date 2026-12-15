@@ -71,8 +71,9 @@ npm workspaces:
   - `onRunFinished` advances stages;
   - `gate` records decisions;
   - build moves on to test automatically;
-  - a failed verification or a `fail` verdict sends the work back to the implementer up to
-    `MAX_AUTO_REWORK` times;
+  - a failed verification, or a `fail` verdict at Test or Review, sends the work back to the
+    implementer up to `MAX_AUTO_REWORK` times (shared budget); past it, "changes" at that gate
+    sends the report's findings without needing a comment;
   - `merge` does a `--no-ff` merge in the main checkout, only when it is on the base branch and
     clean;
   - `incident` creates a child work item;

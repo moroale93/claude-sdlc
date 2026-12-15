@@ -26,6 +26,16 @@ export function formatTime(iso: string): string {
   });
 }
 
+/** Short relative time for lists: "now", "5m", "3h", "2d", then the date. */
+export function formatAgo(iso: string, now = Date.now()): string {
+  const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86_400) return `${Math.floor(s / 3600)}h`;
+  if (s < 7 * 86_400) return `${Math.floor(s / 86_400)}d`;
+  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
 export const STATUS_LABEL: Record<RunStatus, string> = {
   queued: "Queued",
   running: "Running",
@@ -35,8 +45,11 @@ export const STATUS_LABEL: Record<RunStatus, string> = {
 };
 
 export const STATUS_STYLE: Record<RunStatus, { dot: string; badge: string }> = {
-  queued: { dot: "bg-zinc-400", badge: "bg-zinc-100 text-zinc-700 ring-zinc-300" },
-  running: { dot: "bg-sky-500 animate-pulse", badge: "bg-sky-50 text-sky-700 ring-sky-200" },
+  queued: { dot: "bg-slate-400", badge: "bg-slate-100 text-slate-700 ring-slate-300" },
+  running: {
+    dot: "bg-sky-500 text-sky-500/50 pulse-ring",
+    badge: "bg-sky-50 text-sky-700 ring-sky-200",
+  },
   succeeded: { dot: "bg-emerald-500", badge: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
   failed: { dot: "bg-rose-500", badge: "bg-rose-50 text-rose-700 ring-rose-200" },
   stopped: { dot: "bg-amber-500", badge: "bg-amber-50 text-amber-800 ring-amber-200" },
@@ -86,14 +99,45 @@ export const ITEM_STATUS_LABEL: Record<WorkItemStatus, string> = {
   failed: "Failed",
 };
 
-export const ITEM_STATUS_STYLE: Record<WorkItemStatus, { dot: string; badge: string }> = {
-  drafting: { dot: "bg-sky-500 animate-pulse", badge: "bg-sky-50 text-sky-700 ring-sky-200" },
-  needs_input: { dot: "bg-violet-500", badge: "bg-violet-50 text-violet-700 ring-violet-200" },
-  awaiting_approval: { dot: "bg-amber-500", badge: "bg-amber-50 text-amber-800 ring-amber-200" },
-  done: { dot: "bg-emerald-500", badge: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
-  merged: { dot: "bg-emerald-700", badge: "bg-emerald-100 text-emerald-800 ring-emerald-300" },
-  rejected: { dot: "bg-zinc-400", badge: "bg-zinc-100 text-zinc-600 ring-zinc-300" },
-  failed: { dot: "bg-rose-500", badge: "bg-rose-50 text-rose-700 ring-rose-200" },
+export const ITEM_STATUS_STYLE: Record<
+  WorkItemStatus,
+  { dot: string; badge: string; accent: string }
+> = {
+  drafting: {
+    dot: "bg-sky-500 text-sky-500/50 pulse-ring",
+    badge: "bg-sky-50 text-sky-700 ring-sky-200",
+    accent: "var(--color-sky-500)",
+  },
+  needs_input: {
+    dot: "bg-brand-500",
+    badge: "bg-brand-50 text-brand-700 ring-brand-200",
+    accent: "var(--color-brand-500)",
+  },
+  awaiting_approval: {
+    dot: "bg-amber-500",
+    badge: "bg-amber-50 text-amber-800 ring-amber-200",
+    accent: "var(--color-amber-500)",
+  },
+  done: {
+    dot: "bg-emerald-500",
+    badge: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+    accent: "var(--color-emerald-500)",
+  },
+  merged: {
+    dot: "bg-emerald-600",
+    badge: "bg-emerald-50 text-emerald-800 ring-emerald-300",
+    accent: "var(--color-emerald-600)",
+  },
+  rejected: {
+    dot: "bg-slate-400",
+    badge: "bg-slate-100 text-slate-600 ring-slate-300",
+    accent: "var(--color-slate-400)",
+  },
+  failed: {
+    dot: "bg-rose-500",
+    badge: "bg-rose-50 text-rose-700 ring-rose-200",
+    accent: "var(--color-rose-500)",
+  },
 };
 
 /** Statuses where the next move is a human's. */

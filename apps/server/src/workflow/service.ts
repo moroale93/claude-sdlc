@@ -354,7 +354,15 @@ export class WorkflowService {
       const artifact = this.deps.store.latestArtifact(item.id, def.stage);
       if (!artifact) throw new ConflictError("No draft to decide on");
       // The general comment and the comments on passages are recorded and sent as one text.
-      const comment = reviewFeedback(req.comment, req.annotations);
+      const typed = reviewFeedback(req.comment, req.annotations);
+      // A failed test or review report already says what to fix: sending the work back to
+      // Build needs no comment of its own.
+      const sendsFindings =
+        req.decision === "changes" &&
+        !DOCUMENT_STAGES.includes(def.stage) &&
+        artifact.verdict === "fail";
+      const comment =
+        typed ?? (sendsFindings ? `Sent back to Build to fix the findings in ${def.file}.` : null);
       if (req.decision !== "accept" && !comment) {
         throw new BadRequestError("A comment is required to request changes or reject");
       }
@@ -405,7 +413,7 @@ export class WorkflowService {
           this.rework(
             item,
             `The ${def.role} requested changes after reading ${def.file}`,
-            comment!,
+            sendsFindings ? withFindings(typed, def.file, artifact.content) : comment!,
           );
         }
       } else if (def.next === "done") {
@@ -722,8 +730,20 @@ export class WorkflowService {
       this.startStage(next, "test", { titleGiven: true });
       return;
     }
-    if (def.stage === "test" && output.verdict === "fail" && item.buildAttempts < MAX_AUTO_REWORK) {
-      this.rework(item, "The verifier's test report says the change is not ready", document);
+    // A failed test report or review goes straight back to the implementer, within the budget
+    // of automatic rework the two stages share; past it, a human decides at the gate.
+    if (
+      (def.stage === "test" || def.stage === "review") &&
+      output.verdict === "fail" &&
+      item.buildAttempts < MAX_AUTO_REWORK
+    ) {
+      this.rework(
+        item,
+        def.stage === "test"
+          ? "The verifier's test report says the change is not ready"
+          : "The reviewer's review found problems that must be fixed before merge",
+        document,
+      );
       return;
     }
     this.update(item.id, { status: "awaiting_approval", pendingQuestions: [], title });
@@ -862,4 +882,9 @@ const ensureNewline = (text: string) => (text.endsWith("\n") ? text : `${text}\n
 function withConcerns(document: string, concerns: string[]): string {
   if (/^##\s+areas of concern/im.test(document)) return document;
   return `${document.trimEnd()}\n\n## Areas of concern\n\n${concerns.map((c) => `- ${c}`).join("\n")}\n`;
+}
+
+/** Feedback for the implementer: the human's own words, if any, then the failed report. */
+function withFindings(comment: string | null, file: string, report: string): string {
+  return [comment, `Findings in ${file}:\n\n${report.trim()}`].filter(Boolean).join("\n\n");
 }

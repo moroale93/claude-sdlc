@@ -1,5 +1,5 @@
 import type { Run } from "@foundry/shared";
-import { formatCost, formatTime, STATUS_LABEL, STATUS_STYLE } from "./format";
+import { formatCost, formatAgo, formatTime, STATUS_LABEL, STATUS_STYLE } from "./format";
 
 interface Props {
   runs: Run[];
@@ -9,37 +9,47 @@ interface Props {
 
 export function RunList({ runs, selectedId, onSelect }: Props) {
   if (runs.length === 0) {
-    return <p className="px-4 py-6 text-sm text-zinc-400">No ad-hoc runs yet.</p>;
+    return <p className="px-3 py-2 text-sm text-slate-500">No ad-hoc runs yet.</p>;
   }
   return (
-    <ul className="pb-3">
-      {runs.map((run) => (
-        <li key={run.id}>
-          <button
-            type="button"
-            onClick={() => onSelect(run.id)}
-            className={`w-full border-l-2 px-4 py-2.5 text-left transition ${
-              run.id === selectedId
-                ? "border-zinc-900 bg-zinc-100"
-                : "border-transparent hover:bg-zinc-50"
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              <span
-                className={`size-2 shrink-0 rounded-full ${STATUS_STYLE[run.status].dot}`}
-                title={STATUS_LABEL[run.status]}
-              />
-              <span className="font-mono text-xs font-semibold text-zinc-800">{run.agent}</span>
-              <span className="ml-auto text-xs text-zinc-400">{formatTime(run.createdAt)}</span>
-            </div>
-            <p className="mt-1 line-clamp-2 text-xs text-zinc-600">{run.prompt}</p>
-            <div className="mt-1 flex gap-3 text-[11px] text-zinc-400">
-              <span>{STATUS_LABEL[run.status]}</span>
-              {run.costUsd != null && <span>{formatCost(run.costUsd)}</span>}
-            </div>
-          </button>
-        </li>
-      ))}
+    <ul className="space-y-0.5">
+      {runs.map((run) => {
+        const selected = run.id === selectedId;
+        return (
+          <li key={run.id}>
+            <button
+              type="button"
+              onClick={() => onSelect(run.id)}
+              className={`group w-full rounded-lg px-3 py-2.5 text-left transition ${
+                selected ? "bg-white/10" : "hover:bg-white/5"
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <span
+                  className={`size-2 shrink-0 rounded-full ${STATUS_STYLE[run.status].dot}`}
+                  title={STATUS_LABEL[run.status]}
+                />
+                <span
+                  className={`font-mono text-xs font-semibold ${selected ? "text-white" : "text-slate-200"}`}
+                >
+                  {run.agent}
+                </span>
+                <span
+                  className="ml-auto text-[11px] text-slate-600"
+                  title={formatTime(run.createdAt)}
+                >
+                  {formatAgo(run.createdAt)}
+                </span>
+              </div>
+              <p className="mt-1 line-clamp-2 pl-[18px] text-xs text-slate-400">{run.prompt}</p>
+              <div className="mt-1 flex gap-2 pl-[18px] text-[11px] text-slate-500">
+                <span>{STATUS_LABEL[run.status]}</span>
+                {run.costUsd != null && <span>· {formatCost(run.costUsd)}</span>}
+              </div>
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }

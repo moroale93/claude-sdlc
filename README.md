@@ -46,8 +46,11 @@ incident on shipped work ─▶ new linked work item (Maintain)
 - **Questions and changes keep context.** When an agent asks questions, you answer each one in
   its own field and send them all at once; the reply resumes the same session, and a question
   left blank is left to the agent's judgment. *Request changes* on a document resumes the
-  session with your comment. On a test or review gate, it sends the work back to the
-  implementer.
+  session with your comment. On a test or review gate, *Send back to Build* returns the work
+  to the implementer; when the report failed, its findings are sent and a comment is optional.
+- **Rework loop.** A failed verification, or a `fail` verdict from the verifier or the reviewer,
+  sends the work back to Build on its own (twice at most), and the new build goes through Test
+  and Review again. After that, you decide at the gate.
 - **Comments on passages.** While a gate is open, select text in the document to comment on
   it. The comments are kept as drafts (they survive a reload), listed in the gate panel, and
   sent with your decision: each one quotes the passage, so the agent knows what to change.
@@ -97,8 +100,8 @@ bare repository names are looked up; default: the folder that holds this checkou
    - A new repository has no `foundry.json` or `package.json` test script at its first commit,
      so its first work item runs no automatic verification. Commit one to enable it next time.
 2. Answer the intake agent's questions if it asks, then read each document and *Accept*,
-   *Request changes* (with a comment, or comments on selected passages) or *Reject* at its gate. *Waiting on you* in the header
-   counts the items that need you.
+   *Request changes* (with a comment, or comments on selected passages) or *Reject* at its gate.
+   *Waiting on you* in the sidebar counts the items that need you.
 3. Follow the agents live in **Activity**, the code in **Changes**, and every commit and
    decision in **Audit trail**.
 4. After the code owner accepts, choose **Merge into `<base>`**. The merge only runs when the

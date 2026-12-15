@@ -343,6 +343,74 @@ describe("WorkflowService", () => {
     });
   });
 
+  it("a failing review sends the work back to Build, then through test and review again", async () => {
+    setup({
+      ...happyScripts,
+      reviewer: (_p, n) =>
+        n === 1
+          ? { document: "# Review\n\nThe CSV export locks the database.", verdict: "fail" }
+          : { document: "# Review\n\nFixed.", verdict: "pass" },
+    });
+    const created = await act(() => workflow.create({ idea: "x", repo: repoDir }));
+    await act(() => workflow.reply(created.id, "ok"));
+    for (let i = 0; i < 5; i++) await act(() => workflow.gate(created.id, { decision: "accept" }));
+
+    // The failed review went straight back to the implementer; the new build passed Test.
+    expect(item(created.id)).toMatchObject({
+      stage: "test",
+      status: "awaiting_approval",
+      buildAttempts: 1,
+    });
+    const impl = executor.calls.filter((c) => c.agent.name === "implementer");
+    expect(impl).toHaveLength(2);
+    expect(impl[1]!.resume).toBe("session-implementer-1");
+    expect(impl[1]!.prompt).toContain("reviewer's review found problems");
+    expect(impl[1]!.prompt).toContain("The CSV export locks the database.");
+
+    await act(() => workflow.gate(created.id, { decision: "accept" }));
+    const detail = workflow.detail(created.id);
+    expect(detail.item).toMatchObject({ stage: "review", status: "awaiting_approval" });
+    expect(detail.artifacts.filter((a) => a.stage === "review").map((a) => a.verdict)).toEqual([
+      "fail",
+      "pass",
+    ]);
+    // A passing review still needs a comment to request changes.
+    await expect(workflow.gate(created.id, { decision: "changes" })).rejects.toThrow(/comment/);
+  });
+
+  it("past the rework budget a failed review waits at the gate, and one click sends its findings back", async () => {
+    setup({
+      ...happyScripts,
+      reviewer: () => ({ document: "# Review\n\nMissing input validation.", verdict: "fail" }),
+    });
+    const created = await act(() => workflow.create({ idea: "x", repo: repoDir }));
+    await act(() => workflow.reply(created.id, "ok"));
+    // Plan, design, architecture, build plan, then three rounds of test → failed review.
+    for (let i = 0; i < 4; i++) await act(() => workflow.gate(created.id, { decision: "accept" }));
+    for (let round = 0; round < 3; round++) {
+      await act(() => workflow.gate(created.id, { decision: "accept" }));
+    }
+    expect(item(created.id)).toMatchObject({
+      stage: "review",
+      status: "awaiting_approval",
+      buildAttempts: 2,
+    });
+
+    // No comment needed: the review itself says what to fix.
+    await act(() => workflow.gate(created.id, { decision: "changes" }));
+    const impl = executor.calls.filter((c) => c.agent.name === "implementer");
+    expect(impl).toHaveLength(4);
+    expect(impl[3]!.prompt).toContain("Findings in review.md");
+    expect(impl[3]!.prompt).toContain("Missing input validation.");
+    const detail = workflow.detail(created.id);
+    expect(detail.item).toMatchObject({ stage: "test", buildAttempts: 3 });
+    expect(detail.gates.at(-1)).toMatchObject({
+      stage: "review",
+      decision: "changes",
+      comment: "Sent back to Build to fix the findings in review.md.",
+    });
+  });
+
   it("answers each question separately and sends them to the agent in one reply", async () => {
     setup({
       ...happyScripts,

@@ -16,10 +16,12 @@ const dur = (v: number | null) => (v == null ? "—" : formatDuration(v));
 
 function Tile({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <div className="rounded-lg bg-white p-4 shadow-sm ring-1 ring-zinc-200">
-      <div className="text-xs text-zinc-500">{label}</div>
-      <div className="mt-1 text-2xl font-semibold tabular-nums text-zinc-900">{value}</div>
-      {hint && <div className="mt-1 text-xs text-zinc-400">{hint}</div>}
+    <div className="card p-5">
+      <div className="eyebrow">{label}</div>
+      <div className="mt-2 text-3xl font-semibold tracking-tight text-slate-900 tabular-nums">
+        {value}
+      </div>
+      {hint && <div className="mt-1 text-xs text-slate-500">{hint}</div>}
     </div>
   );
 }
@@ -28,8 +30,11 @@ function Tile({ label, value, hint }: { label: string; value: string; hint?: str
 function Bar({ value, max }: { value: number; max: number }) {
   const width = max > 0 ? Math.max(2, (value / max) * 100) : 0;
   return (
-    <div className="h-1.5 w-full rounded-full bg-zinc-100">
-      <div className="h-1.5 rounded-full bg-zinc-700" style={{ width: `${width}%` }} />
+    <div className="mt-1 h-1.5 w-full rounded-full bg-slate-100">
+      <div
+        className="h-1.5 rounded-full bg-gradient-to-r from-brand-400 to-brand-600"
+        style={{ width: `${width}%` }}
+      />
     </div>
   );
 }
@@ -55,23 +60,26 @@ export function MetricsView({
   }, [refreshKey]);
 
   if (error) return <p className="p-8 text-sm text-rose-700">{error}</p>;
-  if (!m) return <p className="p-8 text-sm text-zinc-500">Loading…</p>;
+  if (!m) return <p className="p-10 text-sm text-slate-500">Loading…</p>;
 
   const maxCost = Math.max(...m.stages.map((s) => s.costUsd));
   const maxWait = Math.max(...m.stages.map((s) => s.medianGateWaitMs ?? 0));
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-5xl space-y-6 p-8">
+      <div className="mx-auto max-w-5xl space-y-8 px-8 py-12">
         <div>
-          <h2 className="text-lg font-semibold">Delivery metrics</h2>
-          <p className="mt-1 text-sm text-zinc-500">
+          <p className="eyebrow text-brand-600">Metrics</p>
+          <h2 className="mt-2 text-3xl font-semibold tracking-tight text-slate-900">
+            How delivery is going
+          </h2>
+          <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-slate-600">
             Where the time and money go across the pipeline, and how often humans send work back.
             Gate wait is the time a committed draft waited for a decision.
           </p>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
           <Tile
             label="Work items"
             value={String(m.workItems.total)}
@@ -98,7 +106,7 @@ export function MetricsView({
           {Object.entries(m.workItems.byStatus).map(([status, count]) => (
             <span
               key={status}
-              className={`rounded-full px-2.5 py-1 text-xs font-medium ring-1 ${
+              className={`pill py-1 ${
                 ITEM_STATUS_STYLE[status as keyof typeof ITEM_STATUS_STYLE]?.badge ?? ""
               }`}
             >
@@ -107,44 +115,46 @@ export function MetricsView({
           ))}
         </div>
 
-        <section className="overflow-x-auto rounded-lg bg-white shadow-sm ring-1 ring-zinc-200">
+        <section className="card overflow-x-auto">
           <table className="w-full text-sm">
-            <thead className="border-b border-zinc-200 text-left text-xs text-zinc-500">
+            <thead className="border-b border-slate-200 bg-slate-50/70 text-left text-xs text-slate-500">
               <tr>
-                <th className="px-4 py-2 font-medium">Stage</th>
-                <th className="px-4 py-2 font-medium">Runs</th>
-                <th className="w-40 px-4 py-2 font-medium">Agent cost</th>
-                <th className="px-4 py-2 font-medium">Agent time</th>
-                <th className="px-4 py-2 font-medium">Decisions</th>
-                <th className="px-4 py-2 font-medium">First-pass accept</th>
-                <th className="w-40 px-4 py-2 font-medium">Median gate wait</th>
+                <th className="px-5 py-3 font-medium">Stage</th>
+                <th className="px-5 py-3 font-medium">Runs</th>
+                <th className="w-40 px-5 py-3 font-medium">Agent cost</th>
+                <th className="px-5 py-3 font-medium">Agent time</th>
+                <th className="px-5 py-3 font-medium">Decisions</th>
+                <th className="px-5 py-3 font-medium">First-pass accept</th>
+                <th className="w-40 px-5 py-3 font-medium">Median gate wait</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100">
+            <tbody className="divide-y divide-slate-100">
               {m.stages.map((s) => (
                 <tr key={s.stage}>
-                  <td className="px-4 py-2 font-medium">{stageLabel(s.stage)}</td>
-                  <td className="px-4 py-2 tabular-nums">{s.runs}</td>
-                  <td className="px-4 py-2">
+                  <td className="px-5 py-3 font-medium">{stageLabel(s.stage)}</td>
+                  <td className="px-5 py-3 tabular-nums">{s.runs}</td>
+                  <td className="px-5 py-3">
                     <div className="tabular-nums">{formatCost(s.costUsd)}</div>
                     <Bar value={s.costUsd} max={maxCost} />
                   </td>
-                  <td className="px-4 py-2 tabular-nums">
+                  <td className="px-5 py-3 tabular-nums">
                     {s.agentMs ? formatDuration(s.agentMs) : "—"}
                   </td>
-                  <td className="px-4 py-2 text-xs tabular-nums">
+                  <td className="px-5 py-3 text-xs tabular-nums">
                     {s.gates === 0 ? (
-                      <span className="text-zinc-400">{s.stage === "build" ? "no gate" : "—"}</span>
+                      <span className="text-slate-400">
+                        {s.stage === "build" ? "no gate" : "—"}
+                      </span>
                     ) : (
                       <>
                         <span className="text-emerald-700">{s.accepted} ✓</span>{" "}
                         <span className="text-amber-700">{s.changesRequested} ↺</span>{" "}
-                        <span className="text-zinc-500">{s.rejected} ✕</span>
+                        <span className="text-slate-500">{s.rejected} ✕</span>
                       </>
                     )}
                   </td>
-                  <td className="px-4 py-2 tabular-nums">{pct(s.firstPassRate)}</td>
-                  <td className="px-4 py-2">
+                  <td className="px-5 py-3 tabular-nums">{pct(s.firstPassRate)}</td>
+                  <td className="px-5 py-3">
                     <div className="tabular-nums">{dur(s.medianGateWaitMs)}</div>
                     {s.medianGateWaitMs != null && <Bar value={s.medianGateWaitMs} max={maxWait} />}
                   </td>
@@ -155,22 +165,26 @@ export function MetricsView({
         </section>
 
         <section>
-          <h3 className="mb-2 text-sm font-semibold">Cost by work item</h3>
+          <h3 className="mb-3 text-base font-semibold tracking-tight text-slate-900">
+            Cost by work item
+          </h3>
           {m.costByWorkItem.length === 0 ? (
-            <p className="text-sm text-zinc-400">No work items yet.</p>
+            <p className="text-sm text-slate-400">No work items yet.</p>
           ) : (
-            <ul className="divide-y divide-zinc-100 rounded-lg bg-white shadow-sm ring-1 ring-zinc-200">
+            <ul className="card divide-y divide-slate-100 overflow-hidden">
               {m.costByWorkItem.map((w) => (
                 <li key={w.id}>
                   <button
                     type="button"
                     onClick={() => onSelectItem(w.id)}
-                    className="flex w-full items-center gap-3 px-4 py-2 text-left text-sm hover:bg-zinc-50"
+                    className="flex w-full items-center gap-3 px-5 py-3 text-left text-sm transition hover:bg-slate-50"
                   >
                     <span className={`size-2 rounded-full ${ITEM_STATUS_STYLE[w.status].dot}`} />
                     <span className="min-w-0 flex-1 truncate">{w.title}</span>
-                    <span className="text-xs text-zinc-500">{ITEM_STATUS_LABEL[w.status]}</span>
-                    <span className="w-20 text-right tabular-nums">{formatCost(w.costUsd)}</span>
+                    <span className="text-xs text-slate-500">{ITEM_STATUS_LABEL[w.status]}</span>
+                    <span className="w-20 text-right font-medium text-slate-900 tabular-nums">
+                      {formatCost(w.costUsd)}
+                    </span>
                   </button>
                 </li>
               ))}
